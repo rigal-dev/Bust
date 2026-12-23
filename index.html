@@ -56,6 +56,23 @@
       height: 100%;
     }
 
+    /* GPU-composited optical aperture vignette & receding atmospheric depth veil */
+    .depth-veil {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      --vig-op: 0.04;
+      --haze-op: 0;
+      background:
+        radial-gradient(
+          ellipse 54% 58% at 50% 48%,
+          rgba(21, 18, 15, var(--haze-op)) 0%,
+          rgba(21, 18, 15, 0) 64%,
+          rgba(21, 18, 15, var(--vig-op)) 100%
+        );
+    }
+
     /* Subtle serif output text anchored cleanly at the top of the frame below the live bar */
     .subtitle-wrap {
       position: fixed;
@@ -643,6 +660,7 @@
 
   <main id="stage" aria-label="Framed full-viewport living ASCII portrait">
     <canvas id="bust-canvas"></canvas>
+    <div id="depth-veil" class="depth-veil" aria-hidden="true"></div>
   </main>
 
   <div class="subtitle-wrap" aria-live="polite">
@@ -738,6 +756,7 @@
       const stage = document.getElementById("stage");
       const canvas = document.getElementById("bust-canvas");
       const ctx = canvas.getContext("2d");
+      const depthVeil = document.getElementById("depth-veil");
       const subtitleEl = document.getElementById("subtitle");
       const liveBar = document.getElementById("live-bar");
       const liveBarDot = document.getElementById("live-bar-dot");
@@ -777,6 +796,16 @@
       if (!portraits.length) return;
 
       const PAPER = "#E9DFCE";
+      // Progressive warm-umber cast-shadow tones behind the head as it lifts forward off the backdrop
+      const SHADOW_PAPER = [
+        "#E9DFCE",
+        "#E3D7C3",
+        "#DDD0B8",
+        "#D6C7AD",
+        "#CEBEA1",
+        "#C6B496",
+        "#BEAA8B"
+      ];
       // Paste your deployed Cloudflare Worker URL here (see worker/README.md)
       // so casual visitors can talk to Bust with no API key required:
       const PROXY_URL = "https://bust.rgalt8.workers.dev";
@@ -1244,9 +1273,9 @@
         const ox = Math.floor((cols - w) / 2);
         const oy = Math.floor((rows - h) / 2);
 
-        // Generous margin around head box so forward Z-looming, tilts, and leans never clip
-        const padX = Math.max(8, Math.ceil(w * 0.18));
-        const padY = Math.max(8, Math.ceil(h * 0.18));
+        // Generous margin around head box so forward Z-looming, cast shadow, and tilts never clip
+        const padX = Math.max(10, Math.ceil(w * 0.22));
+        const padY = Math.max(10, Math.ceil(h * 0.22));
         return {
           ox, oy, w, h,
           x0: Math.max(0, ox - padX),
@@ -1389,14 +1418,54 @@
 
         const ix = Math.max(0, Math.min(parsed.cols - 1, Math.floor(sx * parsed.cols)));
         const iy = Math.max(0, Math.min(parsed.rows - 1, Math.floor(sy * parsed.rows)));
-        return applyDepthTone(parsed.buf[iy * parsed.cols + ix], ambient);
+        const pCols = parsed.cols;
+        const pRows = parsed.rows;
+        const buf = parsed.buf;
+        let rawLvl = buf[iy * pCols + ix];
+
+        // Optical rack-focus: 5-tap spatial blur when receding backwards into the frame,
+        // and crisp unsharp-mask micro-focus when looming forward into the focal plane
+        const z = rig.headZ;
+        if (z < -0.06) {
+          const blur = Math.min(1, (-z - 0.06) / 0.94);
+          const step = Math.max(1, Math.round(blur * 3.8));
+          const xL = ix > step ? ix - step : 0;
+          const xR = ix + step < pCols ? ix + step : pCols - 1;
+          const yU = iy > step ? iy - step : 0;
+          const yD = iy + step < pRows ? iy + step : pRows - 1;
+          const avg = (
+            buf[iy * pCols + xL] +
+            buf[iy * pCols + xR] +
+            buf[yU * pCols + ix] +
+            buf[yD * pCols + ix]
+          ) * 0.25;
+          rawLvl = Math.round(rawLvl * (1 - blur * 0.68) + avg * (blur * 0.68));
+        } else if (z > 0.08 && rawLvl < ambient) {
+          const sharp = Math.min(0.42, (z - 0.08) * 0.48);
+          const xL = ix > 1 ? ix - 1 : 0;
+          const xR = ix + 1 < pCols ? ix + 1 : pCols - 1;
+          const yU = iy > 1 ? iy - 1 : 0;
+          const yD = iy + 1 < pRows ? iy + 1 : pRows - 1;
+          const avg = (
+            buf[iy * pCols + xL] +
+            buf[iy * pCols + xR] +
+            buf[yU * pCols + ix] +
+            buf[yD * pCols + ix]
+          ) * 0.25;
+          rawLvl = Math.max(0, Math.min(ambient, Math.round(rawLvl + (rawLvl - avg) * sharp)));
+        }
+
+        return applyDepthTone(rawLvl, ambient);
       }
 
       function drawSingleCell(c, tier) {
         if (c.lvl === 0) return;
         const ch = POOLS[c.lvl][c.idx];
         const baseAlpha = 0.14 + Math.pow(c.lvl / 11, 0.86) * 0.86;
-        const alpha = Math.max(0.10, Math.min(1, baseAlpha + c.jitter));
+        // Out-of-focus planes gently soften in contrast; cast-shadow zones deepen cleanly
+        const softMul = c.soft > 0 ? (1 - c.soft * 0.068) : 1;
+        const shadowBoost = c.shade > 0 ? (c.shade * 0.025) : 0;
+        const alpha = Math.max(0.08, Math.min(1, (baseAlpha + c.jitter) * softMul + shadowBoost));
         const px = (c.x + 0.5) * cellW;
         const py = (c.y + 0.5) * cellH;
 
@@ -1407,7 +1476,8 @@
         ctx.fillStyle = color;
         ctx.fillText(ch, px, py);
 
-        if (tier === 3 && c.lvl >= 10) {
+        // Skip heavy micro-stroke on softened out-of-focus glyphs so sharp foreground pops!
+        if (tier === 3 && c.lvl >= 10 && c.soft < 2) {
           ctx.strokeStyle = color;
           ctx.strokeText(ch, px, py);
         }
@@ -1416,6 +1486,14 @@
       function drawAll() {
         ctx.fillStyle = PAPER;
         ctx.fillRect(0, 0, sw, sh);
+
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          if (c.shade > 0) {
+            ctx.fillStyle = SHADOW_PAPER[c.shade] || PAPER;
+            ctx.fillRect(c.x * cellW, c.y * cellH, cellW, cellH);
+          }
+        }
 
         for (let tier = 0; tier < 4; tier++) {
           ctx.font = tierFonts[tier];
@@ -1432,9 +1510,14 @@
       function drawDirty(dirty) {
         if (!dirty.length) return;
 
-        ctx.fillStyle = PAPER;
+        let lastFill = "";
         for (let i = 0; i < dirty.length; i++) {
           const c = dirty[i];
+          const fill = c.shade > 0 ? (SHADOW_PAPER[c.shade] || PAPER) : PAPER;
+          if (fill !== lastFill) {
+            ctx.fillStyle = fill;
+            lastFill = fill;
+          }
           ctx.fillRect(c.x * cellW, c.y * cellH, cellW, cellH);
         }
 
@@ -1452,6 +1535,11 @@
           }
         }
       }
+
+      let lastBgSoft = 0;
+      let bgSoftSweepRemaining = 0;
+      let lastVigOp = -1;
+      let lastHazeOp = -1;
 
       function rebuildGrid() {
         const rect = stage.getBoundingClientRect();
@@ -1490,6 +1578,8 @@
         pBox = computePortraitBox(parsed);
         hands[0].prevBox = null;
         hands[1].prevBox = null;
+        lastBgSoft = 0;
+        bgSoftSweepRemaining = 0;
 
         const total = cols * rows;
         cells = new Array(total);
@@ -1510,6 +1600,8 @@
               idx: Math.floor(Math.random() * pool.length),
               spark: 0,
               jitter: (Math.random() - 0.5) * 0.08,
+              shade: 0,
+              soft: 0,
               _dFrame: 0
             };
           }
@@ -2094,6 +2186,37 @@
         const doAmbientShimmer = (frameCounter % 3 === 0); // ambient field shimmers every ~150ms
         if (doAmbientShimmer) phase += 0.13;
 
+        // Optical depth-of-field rack focus & cast depth shadow derived from Z position
+        const z = rig.headZ;
+        const posZ = z > 0 ? z : 0;
+        const negZ = z < 0 ? -z : 0;
+        const headSoft = negZ > 0.06 ? Math.min(6, Math.round(((negZ - 0.06) / 0.94) * 6)) : 0;
+        const bgSoft = posZ > 0.06 ? Math.min(6, Math.round(((posZ - 0.06) / 0.94) * 6)) : 0;
+        if (bgSoft !== lastBgSoft) {
+          lastBgSoft = bgSoft;
+          bgSoftSweepRemaining = 3;
+        }
+
+        if (depthVeil) {
+          const vigOp = +(0.03 + posZ * 0.13).toFixed(3);
+          const hazeOp = +(negZ * 0.19).toFixed(3);
+          if (vigOp !== lastVigOp) {
+            depthVeil.style.setProperty("--vig-op", String(vigOp));
+            lastVigOp = vigOp;
+          }
+          if (hazeOp !== lastHazeOp) {
+            depthVeil.style.setProperty("--haze-op", String(hazeOp));
+            lastHazeOp = hazeOp;
+          }
+        }
+
+        // Elliptical cast shadow projected down-right opposite the upper-left studio key light
+        const shadowStrength = z > -0.18 ? Math.min(1, (z + 0.18) / 1.18) : 0;
+        const shCx = 0.50 + rig.headDx * 0.55 + 0.05 + posZ * 0.07;
+        const shCy = 0.53 + rig.headDy * 0.55 + 0.05 + posZ * 0.07;
+        const invShRx = 1 / (0.41 + posZ * 0.11);
+        const invShRy = 1 / (0.44 + posZ * 0.11);
+
         const dirty = [];
         const markDirty = (c) => {
           if (c._dFrame !== frameCounter) {
@@ -2102,7 +2225,7 @@
           }
         };
 
-        // 1. Update animated portrait region (fast: only redraws cells whose level or glyph changed!)
+        // 1. Update animated portrait region (fast: only redraws cells whose level, shadow, focus or glyph changed!)
         const invW = 1 / pBox.w;
         const invH = 1 / pBox.h;
         const eyeGlintActive = vision.active && (
@@ -2115,6 +2238,8 @@
         for (let y = pBox.y0; y <= pBox.y1; y++) {
           const ny = (y - pBox.oy + 0.5) * invH;
           const inEyeBand = eyeGlintActive && ny > 0.39 && ny < 0.47;
+          const dySh = (ny - shCy) * invShRy;
+          const dySh2 = dySh * dySh;
           const rowOff = y * cols;
           for (let x = pBox.x0; x <= pBox.x1; x++) {
             const nx = (x - pBox.ox + 0.5) * invW;
@@ -2126,6 +2251,30 @@
               c.lvl = newLvl;
               const pool = POOLS[newLvl];
               c.idx = c.idx % pool.length;
+              changed = true;
+            }
+
+            // Cast warm-umber shadow onto dark backdrop cells behind the elevated head;
+            // illuminated head cells float cleanly in front with zero shadow and headSoft focus.
+            let newShade = 0;
+            let newSoft = headSoft;
+            if (newLvl >= 10) {
+              if (shadowStrength > 0.01 && dySh2 < 1) {
+                const dxSh = (nx - shCx) * invShRx;
+                const d2 = dxSh * dxSh + dySh2;
+                if (d2 < 1) {
+                  const f = 1 - d2;
+                  newShade = Math.round(f * f * shadowStrength * 6);
+                }
+              }
+              newSoft = newShade > 0 ? Math.max(0, bgSoft - 2) : bgSoft;
+            }
+            if (newShade !== c.shade) {
+              c.shade = newShade;
+              changed = true;
+            }
+            if (newSoft !== c.soft) {
+              c.soft = newSoft;
               changed = true;
             }
 
@@ -2188,8 +2337,9 @@
               const c = cells[rowOff + x];
               let changed = false;
 
+              const inFace = inFaceY && x >= pBox.x0 && x <= pBox.x1;
               let baseLvl = parsed.ambient;
-              if (inFaceY && x >= pBox.x0 && x <= pBox.x1) {
+              if (inFace) {
                 baseLvl = c.lvl; // already freshly sampled in step 1
               }
 
@@ -2198,12 +2348,34 @@
                 handLvl = sampleHandCell(h, x, y, parsed.ambient);
               }
 
-              const newLvl = handLvl < baseLvl ? handLvl : baseLvl;
+              const handOnTop = handLvl < baseLvl;
+              const newLvl = handOnTop ? handLvl : baseLvl;
               if (newLvl !== c.lvl) {
                 c.lvl = newLvl;
                 const pool = POOLS[newLvl];
                 c.idx = c.idx % pool.length;
                 changed = true;
+              }
+
+              // Floating hands share the head's focal plane; cells vacated outside pBox return to bgSoft
+              if (handLvl < parsed.ambient) {
+                if (c.shade !== 0) {
+                  c.shade = 0;
+                  changed = true;
+                }
+                if (c.soft !== headSoft) {
+                  c.soft = headSoft;
+                  changed = true;
+                }
+              } else if (!inFace) {
+                if (c.shade !== 0) {
+                  c.shade = 0;
+                  changed = true;
+                }
+                if (c.soft !== bgSoft) {
+                  c.soft = bgSoft;
+                  changed = true;
+                }
               }
 
               if (doAmbientShimmer && handLvl < parsed.ambient && Math.random() < 0.085) {
@@ -2223,9 +2395,12 @@
           h.prevBox = currBox;
         }
 
-        // 3. Ambient surrounding code field shimmer (every 3rd frame = ~150ms)
-        if (doAmbientShimmer) {
+        // 3. Ambient surrounding code field shimmer (every 3rd frame) + staggered backdrop focus sweep
+        if (doAmbientShimmer || bgSoftSweepRemaining > 0) {
+          const sweepOnly = !doAmbientShimmer;
+          const sweepPhase = bgSoftSweepRemaining - 1;
           for (let y = 0; y < rows; y++) {
+            if (sweepOnly && (y % 3 !== sweepPhase)) continue;
             const rowOff = y * cols;
             const inFaceY = y >= pBox.y0 && y <= pBox.y1;
             for (let x = 0; x < cols; x++) {
@@ -2243,31 +2418,47 @@
               const c = cells[rowOff + x];
               let changed = false;
 
-              if (c.spark > 0) {
-                c.spark--;
-                if (c.spark === 0) changed = true;
-              }
-
-              const wave = 0.5 + 0.5 * Math.sin(c.x * 0.055 + c.y * 0.045 - phase);
-              let flipChance = 0.015 + wave * 0.034;
-              if (pointer.active) {
-                const dx = c.x - pointer.x;
-                const dy = c.y - pointer.y;
-                if (dx * dx + dy * dy < 160) flipChance = 0.30;
-              }
-
-              if (c.lvl > 0 && Math.random() < flipChance) {
-                const pool = POOLS[c.lvl];
-                c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
-                c.jitter = (Math.random() - 0.5) * 0.06;
-                if (Math.random() < 0.0038) {
-                  c.spark = 2 + Math.floor(Math.random() * 3);
-                }
+              if (c.shade !== 0) {
+                c.shade = 0;
                 changed = true;
+              }
+              if (c.soft !== bgSoft) {
+                c.soft = bgSoft;
+                changed = true;
+              }
+
+              if (!sweepOnly) {
+                if (c.spark > 0) {
+                  c.spark--;
+                  if (c.spark === 0) changed = true;
+                }
+
+                const wave = 0.5 + 0.5 * Math.sin(c.x * 0.055 + c.y * 0.045 - phase);
+                let flipChance = 0.015 + wave * 0.034;
+                if (pointer.active) {
+                  const dx = c.x - pointer.x;
+                  const dy = c.y - pointer.y;
+                  if (dx * dx + dy * dy < 160) flipChance = 0.30;
+                }
+
+                if (c.lvl > 0 && Math.random() < flipChance) {
+                  const pool = POOLS[c.lvl];
+                  c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+                  c.jitter = (Math.random() - 0.5) * 0.06;
+                  if (Math.random() < 0.0038) {
+                    c.spark = 2 + Math.floor(Math.random() * 3);
+                  }
+                  changed = true;
+                }
               }
 
               if (changed) markDirty(c);
             }
+          }
+          if (doAmbientShimmer) {
+            bgSoftSweepRemaining = 0;
+          } else {
+            bgSoftSweepRemaining--;
           }
         }
 
