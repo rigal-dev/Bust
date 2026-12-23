@@ -4,12 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Bust</title>
-  <meta name="description" content="Bust — full-viewport living ASCII portrait studies by Richard Galt.">
+  <meta name="description" content="Bust — living, talking ASCII portrait studies powered by Gemini.">
   <style>
     :root {
       --paper: #E9DFCE;
+      --paper-soft: rgba(233, 223, 206, 0.90);
       --ink: #15120F;
+      --ink-2: #4A443C;
       --ink-muted: #6E655A;
+      --rule: rgba(21, 18, 15, 0.16);
+      --rule-strong: rgba(21, 18, 15, 0.32);
       --accent: #B94426;
       --frame: 36px;
       --mono: "SF Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -52,7 +56,53 @@
       height: 100%;
     }
 
-    /* Edition caption sitting quietly inside the bottom 36px frame margin */
+    /* Subtle serif subtitle floating cleanly near bottom of the artwork plate */
+    .subtitle-wrap {
+      position: fixed;
+      left: max(calc(var(--frame) + 18px), env(safe-area-inset-left));
+      right: max(calc(var(--frame) + 18px), env(safe-area-inset-right));
+      bottom: max(calc(var(--frame) + 18px), calc(env(safe-area-inset-bottom) + 18px));
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 12;
+    }
+
+    .subtitle {
+      max-width: min(56ch, 100%);
+      padding: 8px 15px;
+      background: var(--paper-soft);
+      border: 1px solid rgba(21, 18, 15, 0.14);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      font-family: var(--serif);
+      font-size: clamp(0.88rem, 1.5vw, 1.02rem);
+      line-height: 1.5;
+      color: var(--ink);
+      text-align: center;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.28s ease, transform 0.28s ease;
+      pointer-events: auto;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .subtitle.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .subtitle.is-status {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--accent);
+      padding: 6px 12px;
+    }
+
+    /* Bottom 36px frame bar: title/counter left, talk input center, controls right */
     .hud {
       position: fixed;
       left: max(var(--frame), env(safe-area-inset-left));
@@ -60,11 +110,11 @@
       bottom: 0;
       height: max(var(--frame), env(safe-area-inset-bottom));
       padding-bottom: max(0px, calc(env(safe-area-inset-bottom) - var(--frame)));
-      display: flex;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      z-index: 10;
+      gap: 16px;
+      z-index: 15;
       font-family: var(--mono);
       font-size: 10.5px;
       letter-spacing: 0.06em;
@@ -76,7 +126,8 @@
       display: inline-flex;
       align-items: center;
       gap: 9px;
-      opacity: 0.72;
+      white-space: nowrap;
+      opacity: 0.78;
       transition: opacity 0.2s ease;
     }
 
@@ -94,12 +145,48 @@
     }
 
     .sep {
-      color: rgba(21, 18, 15, 0.25);
+      color: rgba(21, 18, 15, 0.24);
     }
 
     .counter {
       color: var(--ink-muted);
       font-variant-numeric: tabular-nums;
+    }
+
+    .talk-form {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: min(420px, 100%);
+      margin: 0 auto;
+      border-bottom: 1px solid var(--rule);
+      padding-bottom: 2px;
+      transition: border-color 0.2s ease;
+    }
+
+    .talk-form:focus-within {
+      border-bottom-color: var(--accent);
+    }
+
+    .talk-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.01em;
+      padding: 3px 0;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .talk-input::placeholder {
+      color: var(--ink-muted);
+      opacity: 0.75;
     }
 
     .hud-btn {
@@ -113,6 +200,9 @@
       text-transform: inherit;
       color: var(--ink-muted);
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       transition: color 0.16s ease;
       -webkit-tap-highlight-color: transparent;
     }
@@ -123,14 +213,134 @@
       outline: none;
     }
 
+    .hud-btn.is-active {
+      color: var(--accent);
+    }
+
+    .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+      display: inline-block;
+    }
+
+    .dot.is-ok {
+      background: rgba(21, 18, 15, 0.32);
+    }
+
     .nav-controls {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
     }
 
-    .nav-controls[hidden] {
+    .nav-controls[hidden],
+    .hud-btn[hidden] {
       display: none;
+    }
+
+    /* Minimal API key popover */
+    .key-modal {
+      position: fixed;
+      right: max(var(--frame), env(safe-area-inset-right));
+      bottom: max(calc(var(--frame) + 8px), calc(env(safe-area-inset-bottom) + 8px));
+      width: min(320px, calc(100vw - 32px));
+      padding: 16px 16px 14px;
+      background: var(--paper);
+      border: 1px solid var(--rule-strong);
+      box-shadow: 0 10px 30px rgba(21, 18, 15, 0.12);
+      z-index: 30;
+      display: none;
+      color: var(--ink);
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .key-modal.is-open {
+      display: block;
+    }
+
+    .key-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .key-title {
+      font-family: var(--serif);
+      font-size: 14px;
+      color: var(--ink);
+    }
+
+    .key-note {
+      margin: 0 0 10px;
+      font-family: var(--mono);
+      font-size: 10px;
+      line-height: 1.5;
+      color: var(--ink-muted);
+      text-transform: none;
+      letter-spacing: 0.01em;
+    }
+
+    .key-note a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .key-note a:hover {
+      color: var(--accent);
+    }
+
+    .key-field {
+      width: 100%;
+      border: 1px solid var(--rule-strong);
+      background: rgba(255, 255, 255, 0.35);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 7px 9px;
+      outline: none;
+      margin-bottom: 10px;
+    }
+
+    .key-field:focus {
+      border-color: var(--accent);
+    }
+
+    .key-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .key-actions-right {
+      display: inline-flex;
+      gap: 10px;
+    }
+
+    .key-save {
+      appearance: none;
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: var(--paper);
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    .key-save:hover {
+      background: var(--accent);
+      border-color: var(--accent);
     }
 
     /* Subtle drop overlay inside the framed plate when dragging an image in */
@@ -155,7 +365,7 @@
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.18s ease;
-      z-index: 20;
+      z-index: 25;
     }
 
     .drop-veil.is-open {
@@ -166,9 +376,21 @@
       display: none;
     }
 
+    @media (max-width: 640px) {
+      .hud {
+        gap: 10px;
+      }
+      .hide-sm {
+        display: none;
+      }
+      .talk-input {
+        font-size: 12px;
+      }
+    }
+
     @media (hover: none) {
       .hud-group {
-        opacity: 0.9;
+        opacity: 0.92;
       }
     }
   </style>
@@ -178,11 +400,15 @@
     <canvas id="bust-canvas"></canvas>
   </main>
 
+  <div class="subtitle-wrap" aria-live="polite">
+    <div id="subtitle" class="subtitle"></div>
+  </div>
+
   <footer class="hud">
     <div class="hud-group">
       <span class="brand">Bust</span>
-      <span class="sep">/</span>
-      <span id="study-label" class="counter">01</span>
+      <span class="sep hide-sm">/</span>
+      <span id="study-label" class="counter hide-sm">01</span>
       <span id="nav-controls" class="nav-controls" hidden>
         <span class="sep">·</span>
         <button id="prev-btn" class="hud-btn" type="button" aria-label="Previous study">←</button>
@@ -190,10 +416,41 @@
       </span>
     </div>
 
+    <form id="talk-form" class="talk-form" autocomplete="off">
+      <input id="talk-input" class="talk-input" type="text" placeholder="Talk to the head…" aria-label="Message the portrait">
+      <button id="mic-btn" class="hud-btn" type="button" title="Speak via microphone" aria-label="Voice input" hidden>Mic</button>
+      <button id="send-btn" class="hud-btn" type="submit" aria-label="Send message">↵</button>
+    </form>
+
     <div class="hud-group">
-      <button id="add-btn" class="hud-btn" type="button" title="Drop or select an image to add to this session">+ Add image</button>
+      <button id="voice-btn" class="hud-btn" type="button" title="Toggle spoken audio">Audio</button>
+      <span class="sep">·</span>
+      <button id="key-btn" class="hud-btn" type="button" title="Gemini API key">
+        <span id="key-dot" class="dot"></span>Key
+      </button>
+      <span class="sep">·</span>
+      <button id="add-btn" class="hud-btn" type="button" title="Drop or select an image to add to this session">+</button>
     </div>
   </footer>
+
+  <aside id="key-modal" class="key-modal" role="dialog" aria-label="Gemini API settings">
+    <div class="key-head">
+      <span class="key-title">Gemini API Key</span>
+      <button id="key-close" class="hud-btn" type="button" aria-label="Close">×</button>
+    </div>
+    <p class="key-note">
+      Stored only in your browser's localStorage and sent directly to Google's Gemini API.
+      Get a key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio ↗</a>.
+    </p>
+    <input id="key-input" class="key-field" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
+    <div class="key-actions">
+      <button id="demo-btn" class="hud-btn" type="button" title="Preview talking animation without an API key">Test voice</button>
+      <div class="key-actions-right">
+        <button id="key-clear" class="hud-btn" type="button">Clear</button>
+        <button id="key-save" class="key-save" type="button">Save</button>
+      </div>
+    </div>
+  </aside>
 
   <div id="drop-veil" class="drop-veil" aria-hidden="true">Drop portrait image</div>
   <input id="file-input" type="file" accept="image/*" multiple>
@@ -204,6 +461,7 @@
       const stage = document.getElementById("stage");
       const canvas = document.getElementById("bust-canvas");
       const ctx = canvas.getContext("2d");
+      const subtitleEl = document.getElementById("subtitle");
       const studyLabel = document.getElementById("study-label");
       const navControls = document.getElementById("nav-controls");
       const prevBtn = document.getElementById("prev-btn");
@@ -212,10 +470,37 @@
       const fileInput = document.getElementById("file-input");
       const dropVeil = document.getElementById("drop-veil");
 
+      const talkForm = document.getElementById("talk-form");
+      const talkInput = document.getElementById("talk-input");
+      const micBtn = document.getElementById("mic-btn");
+      const voiceBtn = document.getElementById("voice-btn");
+      const keyBtn = document.getElementById("key-btn");
+      const keyDot = document.getElementById("key-dot");
+      const keyModal = document.getElementById("key-modal");
+      const keyInput = document.getElementById("key-input");
+      const keySave = document.getElementById("key-save");
+      const keyClear = document.getElementById("key-clear");
+      const keyClose = document.getElementById("key-close");
+      const demoBtn = document.getElementById("demo-btn");
+
       const portraits = Array.isArray(window.BUST_PORTRAITS) ? window.BUST_PORTRAITS.slice() : [];
       if (!portraits.length) return;
 
       const PAPER = "#E9DFCE";
+      const STORAGE_KEY = "bust_gemini_api_key";
+      const MODEL_STORAGE_KEY = "bust_gemini_model";
+      const GEMINI_MODELS = [
+        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-helium"
+      ];
+
+      const SYSTEM_INSTRUCTION =
+        "You are Bust, a living monochrome ASCII portrait head floating in a warm framed void. " +
+        "Respond conversationally as a calm, witty, thoughtful human presence—slightly dry, warm, " +
+        "and concise. Keep replies to 1 to 3 short spoken sentences. Never use markdown, bullet points, " +
+        "asterisks, or emojis because your words are spoken aloud.";
 
       // 12-level depth character pools (0 = luminous warm paper, 11 = thickest dark ink)
       const POOLS = [
@@ -237,6 +522,30 @@
       const TIER_FOR_LVL = [0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3];
       const CELL_ASPECT = 1.60;
 
+      // Parsed portrait grids for fast numeric lookup during real-time animation
+      let parsedCache = new WeakMap();
+      function getParsedPortrait(p) {
+        let cached = parsedCache.get(p);
+        if (cached) return cached;
+        const buf = new Uint8Array(p.cols * p.rows);
+        for (let y = 0; y < p.rows; y++) {
+          const row = p.data[y];
+          const off = y * p.cols;
+          for (let x = 0; x < p.cols; x++) {
+            buf[off + x] = parseInt(row[x], 16) || 0;
+          }
+        }
+        cached = {
+          cols: p.cols,
+          rows: p.rows,
+          aspect: p.aspect || ((p.rows * CELL_ASPECT) / p.cols),
+          ambient: typeof p.ambient === "number" ? p.ambient : 11,
+          buf
+        };
+        parsedCache.set(p, cached);
+        return cached;
+      }
+
       let activeIndex = 0;
       let sw = 800;
       let sh = 600;
@@ -247,11 +556,84 @@
       let tierFonts = ["", "", "", ""];
       let thickStrokeW = 0.24;
 
+      // Active portrait bounding box inside the viewport grid
+      let pBox = { ox: 0, oy: 0, w: 1, h: 1, x0: 0, y0: 0, x1: 0, y1: 0 };
+
       let cells = [];
       let pointer = { x: -999, y: -999, active: false };
       let phase = 0;
       let visible = true;
       const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      // ── Living Head Animation State ────────────────────────────────────────
+      // mode: "idle" | "listening" | "thinking" | "talking"
+      let headMode = "idle";
+      let animTime = 0;
+      let nextBlinkAt = 2.6;
+      let blinkProgress = 0; // 0 = open, 1 = closed
+      let blinkActive = false;
+
+      // Smoothly interpolated anatomical rig parameters
+      const rig = {
+        jawOpen: 0,      // 0..1 vertical mouth opening + chin drop
+        mouthWide: 0,    // -0.3..0.4 horizontal vowel shaping
+        browRaise: 0,    // 0..1 expressive eyebrow lift
+        headDx: 0,       // horizontal sway (normalized portrait units)
+        headDy: 0,       // vertical nod/breath
+        headTilt: 0,     // radians subtle tilt around neck pivot
+        gazeX: 0,        // subtle eye look left/right
+        gazeY: 0,        // subtle eye look up/down
+        energy: 0        // vocal amplitude pulse
+      };
+
+      // Speech cadence driver (real-time syllable/phoneme pulses + SpeechSynthesis boundaries)
+      let speechKick = 0;
+      let speechVowel = 0;
+      let speechEndTimer = null;
+      let subtitleHideTimer = null;
+      let voiceEnabled = true;
+      let conversation = [];
+
+      function getApiKey() {
+        try { return (localStorage.getItem(STORAGE_KEY) || "").trim(); } catch (_) { return ""; }
+      }
+
+      function setApiKey(val) {
+        try {
+          if (val) localStorage.setItem(STORAGE_KEY, val.trim());
+          else localStorage.removeItem(STORAGE_KEY);
+        } catch (_) {}
+        syncKeyIndicator();
+      }
+
+      function syncKeyIndicator() {
+        const hasKey = Boolean(getApiKey());
+        keyDot.classList.toggle("is-ok", hasKey);
+        keyBtn.title = hasKey ? "Gemini API key saved (click to edit)" : "Add Gemini API key to talk";
+      }
+
+      function syncVoiceIndicator() {
+        voiceBtn.textContent = voiceEnabled ? "Audio" : "Muted";
+        voiceBtn.classList.toggle("is-active", voiceEnabled);
+      }
+
+      function showSubtitle(text, isStatus, autoHideMs) {
+        clearTimeout(subtitleHideTimer);
+        if (!text) {
+          subtitleEl.classList.remove("is-visible");
+          return;
+        }
+        subtitleEl.textContent = text;
+        subtitleEl.classList.toggle("is-status", Boolean(isStatus));
+        subtitleEl.classList.add("is-visible");
+        if (autoHideMs) {
+          subtitleHideTimer = setTimeout(() => {
+            if (headMode === "idle") {
+              subtitleEl.classList.remove("is-visible");
+            }
+          }, autoHideMs);
+        }
+      }
 
       function pad2(n) {
         return String(n).padStart(2, "0");
@@ -265,48 +647,127 @@
         navControls.hidden = count <= 1;
       }
 
-      function computeLevelMap(portrait) {
-        const pCols = portrait.cols;
-        const pRows = portrait.rows;
-        const pAspect = portrait.aspect || ((pRows * CELL_ASPECT) / pCols);
-        const ambient = typeof portrait.ambient === "number" ? portrait.ambient : 11;
-
-        // Float the portrait cleanly in the center of the framed plate,
-        // preserving exact native proportions on desktop and mobile
+      function computePortraitBox(parsed) {
         const maxPortraitH = sh * (sw < 560 ? 0.68 : 0.78);
         const maxPortraitW = sw * (sw < 560 ? 0.86 : 0.64);
 
         let targetH = maxPortraitH;
-        let targetW = targetH / pAspect;
+        let targetW = targetH / parsed.aspect;
         if (targetW > maxPortraitW) {
           targetW = maxPortraitW;
-          targetH = targetW * pAspect;
+          targetH = targetW * parsed.aspect;
         }
 
-        const pGridW = Math.max(24, Math.round(targetW / cellW));
-        const pGridH = Math.max(24, Math.round(targetH / cellH));
-        const ox = Math.floor((cols - pGridW) / 2);
-        const oy = Math.floor((rows - pGridH) / 2);
+        const w = Math.max(24, Math.round(targetW / cellW));
+        const h = Math.max(24, Math.round(targetH / cellH));
+        const ox = Math.floor((cols - w) / 2);
+        const oy = Math.floor((rows - h) / 2);
 
-        const levels = new Uint8Array(cols * rows);
-        const data = portrait.data;
+        // Include small margin around head box for head sway/nod/jaw-drop redraw region
+        const padX = Math.max(4, Math.ceil(w * 0.06));
+        const padY = Math.max(4, Math.ceil(h * 0.06));
+        return {
+          ox, oy, w, h,
+          x0: Math.max(0, ox - padX),
+          y0: Math.max(0, oy - padY),
+          x1: Math.min(cols - 1, ox + w + padX),
+          y1: Math.min(rows - 1, oy + h + padY)
+        };
+      }
 
-        for (let y = 0; y < rows; y++) {
-          const inY = y >= oy && y < oy + pGridH;
-          const py = inY ? Math.min(pRows - 1, Math.floor(((y - oy) / pGridH) * pRows)) : -1;
-          const srcRow = py >= 0 ? data[py] : null;
+      // Evaluate animated portrait depth level (0..11) at normalized portrait coords (nx, ny)
+      function sampleAnimatedPortrait(parsed, nx, ny) {
+        const ambient = parsed.ambient;
 
-          for (let x = 0; x < cols; x++) {
-            const idx = y * cols + x;
-            if (srcRow && x >= ox && x < ox + pGridW) {
-              const px = Math.min(pCols - 1, Math.floor(((x - ox) / pGridW) * pCols));
-              levels[idx] = parseInt(srcRow[px], 16) || 0;
-            } else {
-              levels[idx] = ambient;
+        // 1. Whole-head sway, nod, and gentle rotation around neck pivot (0.50, 0.86)
+        let sx = nx - rig.headDx;
+        let sy = ny - rig.headDy;
+
+        if (Math.abs(rig.headTilt) > 0.0004) {
+          const px = sx - 0.50;
+          const py = sy - 0.86;
+          const cos = Math.cos(-rig.headTilt);
+          const sin = Math.sin(-rig.headTilt);
+          sx = 0.50 + px * cos - py * sin;
+          sy = 0.86 + px * sin + py * cos;
+        }
+
+        if (sx < 0 || sx >= 1 || sy < 0 || sy >= 1) return ambient;
+
+        // 2. Articulated Mouth & Jaw Drop (centered on portrait lip line: nx=0.50, ny=0.655)
+        const mouthY = 0.655;
+        const jawDrop = rig.jawOpen * 0.052; // chin & lower lip physically drop downward
+
+        if (jawDrop > 0.0015) {
+          // Check elliptical open mouth cavity between upper and dropped lower lip
+          const mTop = mouthY - rig.jawOpen * 0.007;
+          const mBot = mouthY + jawDrop * 0.88;
+          const mCy = (mTop + mBot) * 0.5;
+          const mRy = Math.max(0.004, (mBot - mTop) * 0.5);
+          const mRx = 0.112 * (1 + rig.mouthWide * 0.32);
+          const mdx = (sx - 0.50) / mRx;
+          const mdy = (sy - mCy) / mRy;
+          const md2 = mdx * mdx + mdy * mdy;
+
+          if (md2 < 1.0) {
+            // Subtle upper teeth glint right beneath upper lip on wide open vowels
+            if (rig.jawOpen > 0.34 && mdy > -0.78 && mdy < -0.22 && Math.abs(mdx) < 0.66) {
+              return 2;
+            }
+            // Deep dark oral cavity (rich thick glyphs inside open mouth)
+            return md2 < 0.58 ? 11 : 9;
+          }
+
+          // Smoothly shift lower lip, beard, and chin downward as jaw drops
+          if (sy >= mouthY && sy < 0.90) {
+            const hx = Math.abs(sx - 0.50) / 0.30;
+            if (hx < 1.0) {
+              const hWeight = 0.5 * (1 + Math.cos(Math.PI * hx));
+              // Taper drop smoothly into the lower neck so collar stays grounded
+              const vFade = sy > 0.81 ? Math.max(0, 1 - (sy - 0.81) / 0.09) : 1.0;
+              sy -= jawDrop * hWeight * vFade;
             }
           }
         }
-        return levels;
+
+        // 3. Expressive Eyebrow Lift (left & right brow zones: ny=0.34..0.41)
+        if (rig.browRaise > 0.01 && sy > 0.31 && sy < 0.43) {
+          const leftB = Math.hypot((sx - 0.37) / 0.13, (sy - 0.375) / 0.048);
+          const rightB = Math.hypot((sx - 0.63) / 0.13, (sy - 0.375) / 0.048);
+          const bDist = Math.min(leftB, rightB);
+          if (bDist < 1.0) {
+            const bw = 0.5 * (1 + Math.cos(Math.PI * bDist));
+            sy += rig.browRaise * 0.018 * bw;
+          }
+        }
+
+        // 4. Natural Eyelid Blink & Subtle Eye Gaze Shift (eyes at (0.37, 0.43) and (0.63, 0.43))
+        if (sy > 0.40 && sy < 0.465) {
+          const leftE = Math.hypot((sx - 0.37) / 0.068, (sy - 0.432) / 0.023);
+          const rightE = Math.hypot((sx - 0.63) / 0.068, (sy - 0.432) / 0.023);
+          const eDist = Math.min(leftE, rightE);
+
+          if (eDist < 1.0) {
+            if (blinkProgress > 0.08) {
+              // Upper eyelid sweeps down across eye opening, leaving a dark closed lash crease
+              const lidY = 0.410 + blinkProgress * 0.032;
+              if (sy < lidY - 0.006) {
+                return 2; // smooth eyelid skin tone
+              } else if (sy <= lidY + 0.005) {
+                return 8; // crisp closed lash line
+              }
+            }
+            // Subtle gaze micro-shift inside iris area
+            if (Math.abs(rig.gazeX) > 0.0005 || Math.abs(rig.gazeY) > 0.0005) {
+              sx -= rig.gazeX * (1 - eDist);
+              sy -= rig.gazeY * (1 - eDist);
+            }
+          }
+        }
+
+        const ix = Math.max(0, Math.min(parsed.cols - 1, Math.floor(sx * parsed.cols)));
+        const iy = Math.max(0, Math.min(parsed.rows - 1, Math.floor(sy * parsed.rows)));
+        return parsed.buf[iy * parsed.cols + ix];
       }
 
       function drawSingleCell(c, tier) {
@@ -349,14 +810,12 @@
       function drawDirty(dirty) {
         if (!dirty.length) return;
 
-        // Clear only the updated cells' rects in warm paper tone
         ctx.fillStyle = PAPER;
         for (let i = 0; i < dirty.length; i++) {
           const c = dirty[i];
           ctx.fillRect(c.x * cellW, c.y * cellH, cellW, cellH);
         }
 
-        // Redraw updated cells batched by font tier
         for (let tier = 0; tier < 4; tier++) {
           let fontSet = false;
           for (let i = 0; i < dirty.length; i++) {
@@ -372,7 +831,7 @@
         }
       }
 
-      function rebuildGrid(keepMorph) {
+      function rebuildGrid() {
         const rect = stage.getBoundingClientRect();
         sw = Math.max(160, Math.round(rect.width || (window.innerWidth - 72)));
         sh = Math.max(160, Math.round(rect.height || (window.innerHeight - 72)));
@@ -405,102 +864,508 @@
         ];
         thickStrokeW = Math.max(0.20, basePx * 0.044);
 
-        const targetLevels = computeLevelMap(portraits[activeIndex]);
-        const total = cols * rows;
+        const parsed = getParsedPortrait(portraits[activeIndex]);
+        pBox = computePortraitBox(parsed);
 
-        if (keepMorph && cells.length === total) {
-          for (let i = 0; i < total; i++) {
-            cells[i].targetLvl = targetLevels[i];
-          }
-        } else {
-          cells = new Array(total);
-          for (let y = 0; y < rows; y++) {
-            for (let x = 0; x < cols; x++) {
-              const i = y * cols + x;
-              const lvl = targetLevels[i];
-              const pool = POOLS[lvl];
-              cells[i] = {
-                x,
-                y,
-                lvl,
-                targetLvl: lvl,
-                idx: Math.floor(Math.random() * pool.length),
-                spark: 0,
-                jitter: (Math.random() - 0.5) * 0.08
-              };
+        const total = cols * rows;
+        cells = new Array(total);
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < cols; x++) {
+            const i = y * cols + x;
+            let lvl = parsed.ambient;
+            if (x >= pBox.x0 && x <= pBox.x1 && y >= pBox.y0 && y <= pBox.y1) {
+              const nx = (x - pBox.ox + 0.5) / pBox.w;
+              const ny = (y - pBox.oy + 0.5) / pBox.h;
+              lvl = sampleAnimatedPortrait(parsed, nx, ny);
             }
+            const pool = POOLS[lvl];
+            cells[i] = {
+              x,
+              y,
+              lvl,
+              idx: Math.floor(Math.random() * pool.length),
+              spark: 0,
+              jitter: (Math.random() - 0.5) * 0.08
+            };
           }
         }
 
         drawAll();
       }
 
-      function tick() {
-        if (!visible || reducedMotion) return;
-        phase += 0.13;
+      // Advance facial rig kinematics at ~20fps so talking, blinking, and nodding look alive
+      function stepRig(dt) {
+        animTime += dt;
+
+        // Natural blinking
+        if (!blinkActive && animTime >= nextBlinkAt) {
+          blinkActive = true;
+          blinkProgress = 0;
+        }
+        if (blinkActive) {
+          blinkProgress += dt * 11.5; // ~175ms blink cycle
+          if (blinkProgress >= 2.0) {
+            blinkActive = false;
+            blinkProgress = 0;
+            nextBlinkAt = animTime + (headMode === "talking" ? 2.2 : 3.2) + Math.random() * 3.0;
+          }
+        }
+        const effectiveBlink = blinkActive
+          ? (blinkProgress <= 1.0 ? blinkProgress : 2.0 - blinkProgress)
+          : 0;
+
+        // Target rig poses per behavioral state
+        let tJaw = 0;
+        let tWide = 0;
+        let tBrow = 0;
+        let tDx = 0;
+        let tDy = Math.sin(animTime * 1.15) * 0.0035; // gentle breathing
+        let tTilt = Math.sin(animTime * 0.55) * 0.008;
+        let tGazeX = 0;
+        let tGazeY = 0;
+
+        if (headMode === "listening") {
+          tBrow = 0.28 + Math.sin(animTime * 1.8) * 0.08;
+          tTilt = 0.022 + Math.sin(animTime * 0.9) * 0.006;
+          tDy = -0.004 + Math.sin(animTime * 1.4) * 0.003;
+        } else if (headMode === "thinking") {
+          tBrow = 0.45 + Math.sin(animTime * 2.2) * 0.14;
+          tTilt = -0.024 + Math.sin(animTime * 1.1) * 0.010;
+          tGazeX = 0.012 * Math.sin(animTime * 0.8 + 0.6);
+          tGazeY = -0.006;
+          tDx = Math.sin(animTime * 0.85) * 0.007;
+        } else if (headMode === "talking") {
+          // Layered natural speech formant wave + real SpeechSynthesis word-boundary kicks
+          speechKick = Math.max(0, speechKick - dt * 3.8);
+          const s1 = 0.5 + 0.5 * Math.sin(animTime * 13.5);
+          const s2 = 0.5 + 0.5 * Math.sin(animTime * 8.3 + 1.4);
+          const phraseGate = 0.35 + 0.65 * Math.max(0, Math.sin(animTime * 2.6 + 0.3));
+          const cadence = (s1 * 0.55 + s2 * 0.45) * phraseGate;
+
+          tJaw = Math.min(1, Math.max(0.06, cadence * 0.78 + speechKick * 0.55));
+          tWide = Math.sin(animTime * 6.4 + speechVowel) * 0.38;
+          tBrow = 0.22 + Math.max(0, Math.sin(animTime * 3.1)) * 0.52 + speechKick * 0.25;
+          tDx = Math.sin(animTime * 1.9) * 0.011;
+          tDy = Math.sin(animTime * 3.7) * 0.010 + speechKick * 0.006; // conversational nod
+          tTilt = Math.sin(animTime * 1.45) * 0.032; // expressive ±1.8° conversational tilt
+          tGazeX = Math.sin(animTime * 1.1) * 0.006;
+        } else {
+          // Calm alive idle with occasional subtle gaze drift
+          tGazeX = Math.sin(animTime * 0.35) * 0.004;
+        }
+
+        const fast = Math.min(1, dt * 18);
+        const smooth = Math.min(1, dt * 6.5);
+        rig.jawOpen += (tJaw - rig.jawOpen) * fast;
+        rig.mouthWide += (tWide - rig.mouthWide) * fast;
+        rig.browRaise += (tBrow - rig.browRaise) * smooth;
+        rig.headDx += (tDx - rig.headDx) * smooth;
+        rig.headDy += (tDy - rig.headDy) * smooth;
+        rig.headTilt += (tTilt - rig.headTilt) * smooth;
+        rig.gazeX += (tGazeX - rig.gazeX) * smooth;
+        rig.gazeY += (tGazeY - rig.gazeY) * smooth;
+        rig.energy = headMode === "talking" ? rig.jawOpen : (headMode === "thinking" ? 0.4 : 0);
+
+        // Store effective blink value back cleanly for sampler
+        blinkProgressForSampler = effectiveBlink;
+      }
+
+      let blinkProgressForSampler = 0;
+
+      // Override sampler to read clean triangular blink wave
+      function sampleFaceCell(parsed, nx, ny) {
+        const saved = blinkProgress;
+        blinkProgress = blinkProgressForSampler;
+        const lvl = sampleAnimatedPortrait(parsed, nx, ny);
+        blinkProgress = saved;
+        return lvl;
+      }
+
+      let frameCounter = 0;
+      function animTick() {
+        if (!visible || reducedMotion || !cells.length) return;
+        frameCounter++;
+
+        const dt = 0.05; // 20fps animation cadence
+        stepRig(dt);
+
+        const parsed = getParsedPortrait(portraits[activeIndex]);
+        const doAmbientShimmer = (frameCounter % 3 === 0); // ambient field shimmers every ~150ms
+        if (doAmbientShimmer) phase += 0.13;
 
         const dirty = [];
-        for (let i = 0; i < cells.length; i++) {
-          const c = cells[i];
-          let changed = false;
 
-          if (c.spark > 0) {
-            c.spark--;
-            if (c.spark === 0) changed = true;
-          }
+        // 1. Update animated portrait region (fast: only redraws cells whose level or glyph changed!)
+        const invW = 1 / pBox.w;
+        const invH = 1 / pBox.h;
+        for (let y = pBox.y0; y <= pBox.y1; y++) {
+          const ny = (y - pBox.oy + 0.5) * invH;
+          const rowOff = y * cols;
+          for (let x = pBox.x0; x <= pBox.x1; x++) {
+            const c = cells[rowOff + x];
+            let changed = false;
 
-          // Smooth cascade morph when switching between portraits
-          if (c.lvl !== c.targetLvl) {
-            if (Math.random() < 0.34) {
-              c.lvl += c.targetLvl > c.lvl ? 1 : -1;
-              const pool = POOLS[c.lvl];
-              c.idx = Math.floor(Math.random() * pool.length);
+            const newLvl = sampleFaceCell(parsed, (x - pBox.ox + 0.5) * invW, ny);
+            if (newLvl !== c.lvl) {
+              c.lvl = newLvl;
+              const pool = POOLS[newLvl];
+              c.idx = c.idx % pool.length;
               changed = true;
             }
+
+            if (doAmbientShimmer) {
+              if (c.spark > 0) {
+                c.spark--;
+                if (c.spark === 0) changed = true;
+              }
+              const wave = 0.5 + 0.5 * Math.sin(c.x * 0.055 + c.y * 0.045 - phase);
+              let flipChance = 0.016 + wave * 0.036 + rig.energy * 0.025;
+              if (pointer.active) {
+                const dx = c.x - pointer.x;
+                const dy = c.y - pointer.y;
+                if (dx * dx + dy * dy < 160) flipChance = 0.30;
+              }
+              if (c.lvl > 0 && Math.random() < flipChance) {
+                const pool = POOLS[c.lvl];
+                c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+                c.jitter = (Math.random() - 0.5) * (c.lvl >= 9 ? 0.06 : 0.12);
+                const sparkChance = headMode === "thinking" ? 0.014 : (headMode === "talking" ? 0.008 : 0.0045);
+                if (c.lvl >= 6 && Math.random() < sparkChance) {
+                  c.spark = 2 + Math.floor(Math.random() * 3);
+                }
+                changed = true;
+              }
+            }
+
             if (changed) dirty.push(c);
-            continue;
           }
+        }
 
-          // Slow diagonal wave across the framed ASCII plate
-          const wave = 0.5 + 0.5 * Math.sin(c.x * 0.055 + c.y * 0.045 - phase);
-          let flipChance = 0.016 + wave * 0.036;
+        // 2. Ambient surrounding code field shimmer (every 3rd frame = ~150ms)
+        if (doAmbientShimmer) {
+          for (let y = 0; y < rows; y++) {
+            const rowOff = y * cols;
+            const inFaceY = y >= pBox.y0 && y <= pBox.y1;
+            for (let x = 0; x < cols; x++) {
+              if (inFaceY && x >= pBox.x0 && x <= pBox.x1) continue;
+              const c = cells[rowOff + x];
+              let changed = false;
 
-          if (pointer.active) {
-            const dx = c.x - pointer.x;
-            const dy = c.y - pointer.y;
-            if (dx * dx + dy * dy < 160) {
-              flipChance = 0.30;
+              if (c.spark > 0) {
+                c.spark--;
+                if (c.spark === 0) changed = true;
+              }
+
+              const wave = 0.5 + 0.5 * Math.sin(c.x * 0.055 + c.y * 0.045 - phase);
+              let flipChance = 0.015 + wave * 0.034;
+              if (pointer.active) {
+                const dx = c.x - pointer.x;
+                const dy = c.y - pointer.y;
+                if (dx * dx + dy * dy < 160) flipChance = 0.30;
+              }
+
+              if (c.lvl > 0 && Math.random() < flipChance) {
+                const pool = POOLS[c.lvl];
+                c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+                c.jitter = (Math.random() - 0.5) * 0.06;
+                if (Math.random() < 0.0038) {
+                  c.spark = 2 + Math.floor(Math.random() * 3);
+                }
+                changed = true;
+              }
+
+              if (changed) dirty.push(c);
             }
           }
-
-          if (c.lvl > 0 && Math.random() < flipChance) {
-            const pool = POOLS[c.lvl];
-            c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
-            c.jitter = (Math.random() - 0.5) * (c.lvl >= 9 ? 0.06 : 0.12);
-            if (c.lvl >= 6 && Math.random() < 0.0045) {
-              c.spark = 2 + Math.floor(Math.random() * 3);
-            }
-            changed = true;
-          }
-
-          if (changed) dirty.push(c);
         }
 
         drawDirty(dirty);
       }
 
+      // ── Speech Synthesis + Lip-Sync Driver ─────────────────────────────────
+      function stopSpeaking() {
+        clearTimeout(speechEndTimer);
+        if ("speechSynthesis" in window) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
+        if (headMode === "talking") headMode = "idle";
+      }
+
+      function pickPreferredVoice() {
+        if (!("speechSynthesis" in window)) return null;
+        const voices = window.speechSynthesis.getVoices() || [];
+        if (!voices.length) return null;
+        return (
+          voices.find((v) => /en-GB/i.test(v.lang) && /Daniel|Arthur|Oliver|Google UK English Male|Natural/i.test(v.name)) ||
+          voices.find((v) => /en-GB/i.test(v.lang)) ||
+          voices.find((v) => /^en/i.test(v.lang)) ||
+          voices[0]
+        );
+      }
+
+      function speakReply(text) {
+        stopSpeaking();
+        headMode = "talking";
+        speechKick = 0.7;
+        showSubtitle(text, false, 0);
+
+        const words = text.trim().split(/\s+/).filter(Boolean).length;
+        const fallbackMs = Math.max(1800, Math.min(18000, words * 390));
+
+        if (voiceEnabled && "speechSynthesis" in window) {
+          try {
+            const utter = new SpeechSynthesisUtterance(text);
+            const voice = pickPreferredVoice();
+            if (voice) utter.voice = voice;
+            utter.rate = 0.98;
+            utter.pitch = 0.96;
+
+            utter.onboundary = () => {
+              speechKick = 0.65 + Math.random() * 0.35;
+              speechVowel = Math.random() * Math.PI * 2;
+            };
+
+            const finish = () => {
+              clearTimeout(speechEndTimer);
+              headMode = "idle";
+              showSubtitle(text, false, 5200);
+            };
+
+            utter.onend = finish;
+            utter.onerror = finish;
+
+            // Safety timer in case mobile Safari drops onend
+            speechEndTimer = setTimeout(finish, fallbackMs + 2500);
+            window.speechSynthesis.speak(utter);
+            return;
+          } catch (_) {
+            // Fall through to silent animated lip-sync
+          }
+        }
+
+        // Silent / muted mode: animate talking cadence cleanly for estimated reading duration
+        speechEndTimer = setTimeout(() => {
+          headMode = "idle";
+          showSubtitle(text, false, 5200);
+        }, fallbackMs);
+      }
+
+      // ── Gemini API Client ──────────────────────────────────────────────────
+      async function askGemini(userText) {
+        const apiKey = getApiKey();
+        if (!apiKey) {
+          openKeyModal();
+          showSubtitle("Add a Gemini API key to talk — or click Test voice.", true, 4200);
+          return;
+        }
+
+        stopSpeaking();
+        headMode = "thinking";
+        showSubtitle("Thinking…", true, 0);
+
+        const nextHistory = conversation.slice(-10);
+        nextHistory.push({ role: "user", parts: [{ text: userText }] });
+
+        const savedModel = (() => {
+          try { return localStorage.getItem(MODEL_STORAGE_KEY); } catch (_) { return null; }
+        })();
+        const modelsToTry = savedModel
+          ? [savedModel, ...GEMINI_MODELS.filter((m) => m !== savedModel)]
+          : GEMINI_MODELS.slice();
+
+        let lastErr = "Could not reach Gemini API.";
+        for (const model of modelsToTry) {
+          try {
+            const res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-goog-api-key": apiKey
+                },
+                body: JSON.stringify({
+                  system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+                  contents: nextHistory,
+                  generationConfig: {
+                    temperature: 0.8,
+                    maxOutputTokens: 180
+                  }
+                })
+              }
+            );
+
+            const payload = await res.json().catch(() => ({}));
+            if (res.ok) {
+              const reply = (payload.candidates?.[0]?.content?.parts || [])
+                .map((p) => p.text || "")
+                .join(" ")
+                .replace(/\s+/g, " ")
+                .trim();
+
+              if (reply) {
+                try { localStorage.setItem(MODEL_STORAGE_KEY, model); } catch (_) {}
+                conversation = [...nextHistory, { role: "model", parts: [{ text: reply }] }].slice(-12);
+                speakReply(reply);
+                return;
+              }
+            }
+
+            const msg = payload?.error?.message || `HTTP ${res.status}`;
+            lastErr = msg;
+            // Only try fallback model on 404 / model-not-found
+            if (res.status !== 404) break;
+          } catch (err) {
+            lastErr = err && err.message ? err.message : "Network error";
+            break;
+          }
+        }
+
+        headMode = "idle";
+        showSubtitle(`Gemini error: ${lastErr}`, true, 5500);
+      }
+
+      // ── Voice Input (Web Speech Recognition) ───────────────────────────────
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let recognition = null;
+      let isListening = false;
+
+      if (SpeechRecognition) {
+        micBtn.hidden = false;
+        recognition = new SpeechRecognition();
+        recognition.lang = "en-GB";
+        recognition.interimResults = true;
+        recognition.continuous = false;
+
+        recognition.onstart = () => {
+          stopSpeaking();
+          isListening = true;
+          headMode = "listening";
+          micBtn.classList.add("is-active");
+          micBtn.textContent = "Listening";
+          showSubtitle("Listening…", true, 0);
+        };
+
+        recognition.onresult = (e) => {
+          let transcript = "";
+          let isFinal = false;
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            transcript += e.results[i][0].transcript;
+            if (e.results[i].isFinal) isFinal = true;
+          }
+          talkInput.value = transcript.trim();
+          if (isFinal && talkInput.value) {
+            const msg = talkInput.value;
+            talkInput.value = "";
+            askGemini(msg);
+          }
+        };
+
+        recognition.onerror = () => {
+          isListening = false;
+          if (headMode === "listening") headMode = "idle";
+          micBtn.classList.remove("is-active");
+          micBtn.textContent = "Mic";
+          showSubtitle("", true, 0);
+        };
+
+        recognition.onend = () => {
+          isListening = false;
+          if (headMode === "listening") headMode = "idle";
+          micBtn.classList.remove("is-active");
+          micBtn.textContent = "Mic";
+        };
+
+        micBtn.addEventListener("click", () => {
+          if (isListening) {
+            recognition.stop();
+          } else {
+            try { recognition.start(); } catch (_) {}
+          }
+        });
+      }
+
+      // ── Controls, Key Modal & Portrait Switching ───────────────────────────
+      function openKeyModal() {
+        keyInput.value = getApiKey();
+        keyModal.classList.add("is-open");
+        keyInput.focus();
+      }
+
+      function closeKeyModal() {
+        keyModal.classList.remove("is-open");
+      }
+
+      keyBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (keyModal.classList.contains("is-open")) closeKeyModal();
+        else openKeyModal();
+      });
+
+      keyClose.addEventListener("click", closeKeyModal);
+      keySave.addEventListener("click", () => {
+        setApiKey(keyInput.value);
+        closeKeyModal();
+        if (getApiKey()) {
+          showSubtitle("Gemini key saved — say hello.", true, 2600);
+          talkInput.focus();
+        }
+      });
+
+      keyInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          keySave.click();
+        } else if (e.key === "Escape") {
+          closeKeyModal();
+        }
+      });
+
+      keyClear.addEventListener("click", () => {
+        setApiKey("");
+        keyInput.value = "";
+        showSubtitle("Gemini key cleared.", true, 2200);
+      });
+
+      demoBtn.addEventListener("click", () => {
+        closeKeyModal();
+        speakReply("Hello. I am rendered entirely in shifting characters, listening from inside the frame. Add a Gemini key whenever you want to talk for real.");
+      });
+
+      document.addEventListener("click", (e) => {
+        if (keyModal.classList.contains("is-open") && !keyModal.contains(e.target) && e.target !== keyBtn) {
+          closeKeyModal();
+        }
+      });
+
+      voiceBtn.addEventListener("click", () => {
+        voiceEnabled = !voiceEnabled;
+        if (!voiceEnabled && "speechSynthesis" in window) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
+        syncVoiceIndicator();
+      });
+
+      talkForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = talkInput.value.trim();
+        if (!text) return;
+        talkInput.value = "";
+        askGemini(text);
+      });
+
+      talkInput.addEventListener("focus", () => {
+        if (headMode === "idle") headMode = "listening";
+      });
+      talkInput.addEventListener("blur", () => {
+        if (headMode === "listening" && !isListening) headMode = "idle";
+      });
+
       function showPortrait(index) {
         if (!portraits.length) return;
         activeIndex = (index + portraits.length) % portraits.length;
         updateHud();
-        if (reducedMotion) {
-          rebuildGrid(false);
-        } else {
-          const targetLevels = computeLevelMap(portraits[activeIndex]);
-          for (let i = 0; i < cells.length; i++) {
-            cells[i].targetLvl = targetLevels[i];
-          }
-        }
+        rebuildGrid();
       }
 
       // Client-side image-to-ASCII quantizer (matches scripts/add_portrait.py at 168 cols)
@@ -593,9 +1458,7 @@
           try {
             const p = await ingestImageFile(f);
             portraits.push(p);
-          } catch (_) {
-            // Skip unreadable image
-          }
+          } catch (_) {}
         }
         showPortrait(portraits.length - 1);
       }
@@ -638,8 +1501,9 @@
       });
 
       window.addEventListener("keydown", (e) => {
+        if (document.activeElement === talkInput || document.activeElement === keyInput) return;
         if (portraits.length <= 1) return;
-        if (e.key === "ArrowRight" || e.key === " ") {
+        if (e.key === "ArrowRight") {
           e.preventDefault();
           showPortrait(activeIndex + 1);
         } else if (e.key === "ArrowLeft") {
@@ -675,16 +1539,23 @@
         visible = !document.hidden;
       });
 
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.getVoices();
+        window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+      }
+
       let resizeTimer = null;
       window.addEventListener("resize", () => {
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => rebuildGrid(false), 60);
+        resizeTimer = setTimeout(rebuildGrid, 60);
       });
 
+      syncKeyIndicator();
+      syncVoiceIndicator();
       updateHud();
-      rebuildGrid(false);
+      rebuildGrid();
       if (!reducedMotion) {
-        setInterval(tick, 125);
+        setInterval(animTick, 50);
       }
     })();
   </script>
