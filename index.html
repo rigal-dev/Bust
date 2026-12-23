@@ -1026,36 +1026,36 @@
       }
 
       // Anatomically anchored poses: wrist & invisible elbow coordinates relative to Bust's head box
-      // so every hand hinges naturally at the elbow with 3D plane foreshortening as it rises & lowers
+      // Calibrated for calm, understated human conversational gestures (no frantic waving or wagging)
       const HAND_POSES = {
-        wave:  { wristX: 0.72, wristY: 1.30, elbowX: 0.72, elbowY: 1.84, scaleMul: 0.80, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
-        peace: { wristX: 0.68, wristY: 1.32, elbowX: 0.74, elbowY: 1.86, scaleMul: 0.79, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
-        point: { wristX: 0.64, wristY: 1.34, elbowX: 0.78, elbowY: 1.86, scaleMul: 0.79, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
-        chin:  { wristX: 0.52, wristY: 1.28, elbowX: 0.74, elbowY: 1.82, scaleMul: 0.78, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
-        open:  { wristX: 0.58, wristY: 1.38, elbowX: 0.76, elbowY: 1.88, scaleMul: 0.79, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
+        open:  { wristX: 0.58, wristY: 1.38, elbowX: 0.76, elbowY: 1.88, scaleMul: 0.79, wag: 0.024, wagFreq: 1.35, flexAmp: 0.004 },
+        chin:  { wristX: 0.52, wristY: 1.28, elbowX: 0.74, elbowY: 1.82, scaleMul: 0.78, wag: 0.012, wagFreq: 0.95, flexAmp: 0.002 },
+        point: { wristX: 0.64, wristY: 1.34, elbowX: 0.78, elbowY: 1.86, scaleMul: 0.79, wag: 0.016, wagFreq: 1.10, flexAmp: 0.003 },
+        wave:  { wristX: 0.70, wristY: 1.32, elbowX: 0.72, elbowY: 1.84, scaleMul: 0.80, wag: 0.036, wagFreq: 2.10, flexAmp: 0.005 },
+        peace: { wristX: 0.68, wristY: 1.32, elbowX: 0.74, elbowY: 1.86, scaleMul: 0.79, wag: 0.018, wagFreq: 1.15, flexAmp: 0.003 }
       };
 
       function createHandState(side) {
         return {
           side,                 // -1 = viewer left (Bust's right arm), +1 = viewer right (Bust's left arm)
-          appear: 0,            // 0 = fully below bottom frame edge, 1 = raised into pose
-          pose: "wave",
+          appear: 0,            // 0 = fully below bottom frame edge, 1 = raised into gesture
+          pose: "open",
           pendingPose: null,    // queued next pose once hand lowers cleanly off-frame
-          until: 0,             // active burst / cameo expiry timestamp
-          wristX: 0.72,         // smoothed horizontal wrist anchor (in portrait width units)
-          wristY: 1.30,         // smoothed vertical wrist anchor (in portrait height units)
+          until: 0,             // active gesture expiry timestamp
+          wristX: 0.58,         // smoothed horizontal wrist anchor (in portrait width units)
+          wristY: 1.38,         // smoothed vertical wrist anchor (in portrait height units)
           yOffset: 0,           // gentle vertical reach offset from webcam/cursor
           targetYOffset: 0,
-          rot: 0,               // subtle natural wrist wag around the forearm axis
+          rot: 0,               // subtle organic wrist poise around the forearm axis
           scale: 1,
-          wagPhase: side < 0 ? 0 : 1.7,
+          wagPhase: side < 0 ? 0.3 : 2.1,
           geom: null,
           prevBox: null
         };
       }
 
       const hands = [createHandState(-1), createHandState(1)];
-      let nextIdleHandAt = Date.now() + 9500;
+      let nextIdleHandAt = Date.now() + 18000;
       let lastIdleHandPose = "";
 
       function summonHand(sideIndex, pose, durationMs, yFrac) {
@@ -1622,7 +1622,8 @@
               idx: Math.floor(Math.random() * pool.length),
               spark: 0,
               jitter: (Math.random() - 0.5) * 0.08,
-              _dFrame: 0
+              _dFrame: 0,
+              _hFrame: 0
             };
           }
         }
@@ -1951,22 +1952,21 @@
       function stepHands(dt) {
         const now = Date.now();
 
-        // Occasional playful idle / thinking / talking cameos
-        if (headMode === "thinking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.18) {
-          summonHand(Math.random() < 0.5 ? 0 : 1, "chin", 2700);
-        } else if (headMode === "talking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.12) {
-          summonHand(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.68 ? "open" : "point", 2500);
+        // Subtle, natural gestural expression tied to thinking, speaking, and quiet presence
+        if (headMode === "thinking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.22) {
+          summonHand(Math.random() < 0.5 ? 0 : 1, "chin", 3200);
+        } else if (headMode === "talking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.24) {
+          summonHand(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.78 ? "open" : "point", 3000);
         } else if (headMode === "idle" && now >= nextIdleHandAt && hands[0].until < now && hands[1].until < now) {
-          const poses = ["wave", "peace", "point", "open"];
-          const pool = poses.filter((p) => p !== lastIdleHandPose);
-          const pick = pool[Math.floor(Math.random() * pool.length)];
+          const poses = ["open", "chin"];
+          const pick = lastIdleHandPose === "open" ? "chin" : poses[Math.floor(Math.random() * poses.length)];
           lastIdleHandPose = pick;
           const sideIdx = Math.random() < 0.5 ? 0 : 1;
-          summonHand(sideIdx, pick, 3200 + Math.random() * 1100);
-          nextIdleHandAt = now + 13500 + Math.random() * 9500;
+          summonHand(sideIdx, pick, 3400 + Math.random() * 1200);
+          nextIdleHandAt = now + 22000 + Math.random() * 14000;
         }
 
-        const poseSmooth = Math.min(1, dt * 6.5);
+        const poseSmooth = Math.min(1, dt * 4.5);
 
         for (let i = 0; i < 2; i++) {
           const h = hands[i];
@@ -1977,7 +1977,8 @@
           const wantVisible = burstActive || camEnergy > 0.22;
           // If a new pose is queued while visible, lower cleanly past the bottom edge first
           const targetAppear = (wantVisible && !h.pendingPose) ? 1 : 0;
-          const speed = targetAppear > h.appear ? 1.85 : 1.55;
+          // Unhurried, weighted human arm lift (~0.85s) and relaxed settle (~1.05s)
+          const speed = targetAppear > h.appear ? 1.18 : 0.95;
           if (h.appear < targetAppear) {
             h.appear = Math.min(targetAppear, h.appear + dt * speed);
           } else if (h.appear > targetAppear) {
@@ -1988,7 +1989,7 @@
           if (h.pendingPose && h.appear <= 0.001) {
             h.pose = h.pendingPose;
             h.pendingPose = null;
-            const nextSpec = HAND_POSES[h.pose] || HAND_POSES.wave;
+            const nextSpec = HAND_POSES[h.pose] || HAND_POSES.open;
             h.wristX = nextSpec.wristX;
             h.wristY = nextSpec.wristY;
           }
@@ -1996,19 +1997,23 @@
           if (camEnergy > 0.22) {
             // Subtle vertical reach tracking within natural chest-height bounds
             const reachOff = Math.max(-0.07, Math.min(0.10, (camY - 0.55) * 0.24));
-            h.targetYOffset += (reachOff - h.targetYOffset) * 0.28;
+            h.targetYOffset += (reachOff - h.targetYOffset) * 0.24;
           }
 
-          const spec = HAND_POSES[h.pose] || HAND_POSES.wave;
+          const spec = HAND_POSES[h.pose] || HAND_POSES.open;
           h.wristX += (spec.wristX - h.wristX) * poseSmooth;
           h.wristY += (spec.wristY - h.wristY) * poseSmooth;
           h.yOffset += (h.targetYOffset - h.yOffset) * poseSmooth;
 
-          const wagAmp = spec.wag * (camEnergy > 0.3 ? 1.2 : 1.0);
-          const targetRot = Math.sin(animTime * spec.wagFreq + h.wagPhase) * wagAmp * h.side;
+          // Organic, aperiodic human poise & subtle speech-cadence emphasis (no mechanical waving)
+          const drift =
+            Math.sin(animTime * spec.wagFreq + h.wagPhase) * 0.62 +
+            Math.sin(animTime * spec.wagFreq * 1.618 + h.wagPhase + 1.1) * 0.38;
+          const talkTwist = headMode === "talking" ? rig.jawOpen * 0.028 : 0;
+          const targetRot = (drift * spec.wag + talkTwist) * h.side;
           h.rot += (targetRot - h.rot) * poseSmooth;
 
-          const targetScale = 1.0 + Math.sin(animTime * 1.85 + h.wagPhase) * 0.02;
+          const targetScale = 1.0 + Math.sin(animTime * 1.1 + h.wagPhase) * 0.012;
           h.scale += (targetScale - h.scale) * poseSmooth;
         }
       }
@@ -2020,7 +2025,7 @@
           return null;
         }
 
-        const spec = HAND_POSES[h.pose] || HAND_POSES.wave;
+        const spec = HAND_POSES[h.pose] || HAND_POSES.open;
         const pHeightPx = pBox.h * cellH;
         const pWidthPx = pBox.w * cellW;
         const pCenterX = (pBox.ox + pBox.w * 0.5) * cellW;
@@ -2034,9 +2039,9 @@
         // Forearm swings forward toward the camera on a circular arc mid-lift (zArc),
         // unfolding from a pitched-forward, slightly pronated plane into upright palm-forward!
         const zArc = Math.sin(ease * Math.PI) * 0.24 + lowFrac * 0.05;
-        const livePitch = Math.sin(animTime * 1.45 + h.wagPhase) * 0.055;
+        const livePitch = Math.sin(animTime * 1.05 + h.wagPhase) * 0.035;
         const pitchRad = lowFrac * 0.74 + livePitch;
-        const yawRad = (lowFrac * 0.46 + Math.sin(animTime * 1.85 + h.wagPhase) * 0.04) * h.side;
+        const yawRad = (lowFrac * 0.46 + Math.sin(animTime * 1.25 + h.wagPhase) * 0.025) * h.side;
 
         const pitchCos = Math.max(0.58, Math.cos(pitchRad));
         const yawCos = Math.max(0.72, Math.cos(yawRad));
@@ -2047,6 +2052,11 @@
         const handH = Math.max(114, pHeightPx * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16) * (1 + zArc * 0.22));
         const handW = handH / parsedHand.aspect;
 
+        // Compute exact handedness & wrist cuff pivot BEFORE clamping so left/right edges never clip!
+        const flipX = (h.side !== parsedHand.naturalSide);
+        const wristCx = flipX ? (1 - parsedHand.wristCx) : parsedHand.wristCx;
+        const cuffY = parsedHand.cuffY;
+
         // Subtle extra foreground parallax on mobile tilt so hands float cleanly ahead of the face
         const tiltShiftX = tilt.active ? (tilt.x + tilt.jostleX * 0.45) * pWidthPx * 0.036 : 0;
         const tiltShiftY = tilt.active ? (tilt.y + tilt.jostleY * 0.45) * pHeightPx * 0.024 : 0;
@@ -2055,10 +2065,12 @@
         const elbowX = pCenterX + h.side * pWidthPx * spec.elbowX + rig.headDx * pWidthPx * 0.24 + tiltShiftX * 0.45;
         const elbowY = pTopY + pHeightPx * spec.elbowY + rig.headDy * pHeightPx * 0.20 + tiltShiftY * 0.45;
 
-        // Raised wrist destination in body-relative coordinates
-        const bobPx = Math.sin(animTime * 1.95 + h.wagPhase) * 2.6;
+        // Raised wrist destination with subtle conversational speech-cadence beat
+        const bobPx = Math.sin(animTime * 1.25 + h.wagPhase) * 1.8 - (headMode === "talking" ? rig.jawOpen * 5.0 : 0);
         const rawDestX = pCenterX + h.side * pWidthPx * h.wristX + rig.headDx * pWidthPx * 0.36 + tiltShiftX;
-        const destWristX = Math.max(handW * 0.38, Math.min(sw - handW * 0.38, rawDestX));
+        const minWristX = Math.min(sw * 0.46, handW * (wristCx + 0.05));
+        const maxWristX = Math.max(sw * 0.54, sw - handW * (1.05 - wristCx));
+        const destWristX = Math.max(minWristX, Math.min(maxWristX, rawDestX));
         const destWristY = Math.max(
           pTopY + pHeightPx * 1.18,
           Math.min(sh + handH * 0.24, pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32 + tiltShiftY)
@@ -2069,13 +2081,12 @@
         const restWristY = Math.max(destWristY + handH * 0.85, sh + handH * 0.94);
 
         // Curved outward swing along the elbow arc as the hand rises & lowers
-        const arcBowX = h.side * Math.sin(ease * Math.PI) * pWidthPx * 0.075;
+        const arcBowX = h.side * Math.sin(ease * Math.PI) * pWidthPx * 0.065;
         const pivotX = restWristX + (destWristX - restWristX) * ease + arcBowX;
         const pivotY = restWristY + (destWristY - restWristY) * ease;
 
         // Stable anatomical forearm angle + subtle wrist hinge roll as the arm unfolds
         const armAngle = Math.atan2(destWristX - elbowX, Math.max(18, elbowY - destWristY));
-        const flipX = (h.side !== parsedHand.naturalSide);
         const photoWristAngle = flipX ? -parsedHand.baseWristRad : parsedHand.baseWristRad;
         const totalRot = (armAngle - photoWristAngle) + h.rot + lowFrac * 0.14 * h.side;
 
@@ -2083,18 +2094,14 @@
         const sinR = Math.sin(-totalRot);
         const flexShift = Math.sin(animTime * spec.wagFreq + h.wagPhase - 0.65) * spec.flexAmp * h.side;
 
-        // Exact measured jumper-cuff wrist pivot in screen-side normalized coordinates
-        const wristCx = flipX ? (1 - parsedHand.wristCx) : parsedHand.wristCx;
-        const cuffY = parsedHand.cuffY;
-
-        // Exact asymmetric rotated bounding box accounting for perspective widening at fingertips
+        // Conservative asymmetric rotated bounding box (unshrunk by yawCos/pitchCos so edges never clip!)
         const cosW = Math.cos(totalRot);
         const sinW = Math.sin(totalRot);
-        const perspExpand = 1.24;
-        const leftW = (wristCx + 0.08) * handW * yawCos * perspExpand;
-        const rightW = (1.08 - wristCx) * handW * yawCos * perspExpand;
-        const topLen = (cuffY + 0.06) * handH * pitchCos * perspExpand;
-        const botLen = (1.06 - cuffY) * handH * pitchCos * 1.15;
+        const perspExpand = 1.32;
+        const leftW = (wristCx + 0.14) * handW * perspExpand;
+        const rightW = (1.14 - wristCx) * handW * perspExpand;
+        const topLen = (cuffY + 0.10) * handH * perspExpand;
+        const botLen = (1.10 - cuffY) * handH * 1.20;
         const cornersX = [-leftW, rightW, -leftW, rightW];
         const cornersY = [-topLen, -topLen, botLen, botLen];
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -2290,42 +2297,61 @@
           }
         }
 
-        // 2. Composite playful floating photographic ASCII hands (only active bounding boxes!)
+        // 2. Composite both photographic ASCII hands simultaneously (prevents overlap box erasure!)
         const activeBoxes = [];
+        const currBoxes = [null, null];
+        const uBoxes = [null, null];
         for (let i = 0; i < 2; i++) {
           const h = hands[i];
           const isVisible = h.appear > 0.001;
           const currBox = isVisible ? prepareHandGeom(h) : null;
           const prevBox = h.prevBox;
+          currBoxes[i] = currBox;
           if (currBox) activeBoxes.push(currBox);
+          if (currBox || prevBox) {
+            uBoxes[i] = {
+              x0: prevBox && currBox ? Math.min(prevBox.x0, currBox.x0) : (currBox ? currBox.x0 : prevBox.x0),
+              y0: prevBox && currBox ? Math.min(prevBox.y0, currBox.y0) : (currBox ? currBox.y0 : prevBox.y0),
+              x1: prevBox && currBox ? Math.max(prevBox.x1, currBox.x1) : (currBox ? currBox.x1 : prevBox.x1),
+              y1: prevBox && currBox ? Math.max(prevBox.y1, currBox.y1) : (currBox ? currBox.y1 : prevBox.y1)
+            };
+          }
+        }
 
-          if (!currBox && !prevBox) continue;
-
-          const uBox = {
-            x0: prevBox && currBox ? Math.min(prevBox.x0, currBox.x0) : (currBox ? currBox.x0 : prevBox.x0),
-            y0: prevBox && currBox ? Math.min(prevBox.y0, currBox.y0) : (currBox ? currBox.y0 : prevBox.y0),
-            x1: prevBox && currBox ? Math.max(prevBox.x1, currBox.x1) : (currBox ? currBox.x1 : prevBox.x1),
-            y1: prevBox && currBox ? Math.max(prevBox.y1, currBox.y1) : (currBox ? currBox.y1 : prevBox.y1)
-          };
+        const c0 = currBoxes[0];
+        const c1 = currBoxes[1];
+        for (let bi = 0; bi < 2; bi++) {
+          const uBox = uBoxes[bi];
+          if (!uBox) continue;
 
           for (let y = uBox.y0; y <= uBox.y1; y++) {
             const rowOff = y * cols;
             const inFaceY = y >= pBox.y0 && y <= pBox.y1;
-            const inCurrY = currBox && y >= currBox.y0 && y <= currBox.y1;
+            const inC0Y = c0 && y >= c0.y0 && y <= c0.y1;
+            const inC1Y = c1 && y >= c1.y0 && y <= c1.y1;
             for (let x = uBox.x0; x <= uBox.x1; x++) {
               const c = cells[rowOff + x];
+              if (c._hFrame === frameCounter) continue;
+              c._hFrame = frameCounter;
+
               let changed = false;
-
               const inFace = inFaceY && x >= pBox.x0 && x <= pBox.x1;
-              let baseLvl = parsed.ambient;
-              if (inFace) {
-                baseLvl = c.lvl; // already freshly sampled in step 1
-              }
+              const baseLvl = inFace ? c.lvl : parsed.ambient;
 
-              const inCurr = inCurrY && x >= currBox.x0 && x <= currBox.x1;
+              const inC0 = inC0Y && x >= c0.x0 && x <= c0.x1;
+              const inC1 = inC1Y && x >= c1.x0 && x <= c1.x1;
+              const h0Lvl = inC0 ? sampleHandCell(hands[0], x, y, parsed.ambient) : parsed.ambient;
+              const h1Lvl = inC1 ? sampleHandCell(hands[1], x, y, parsed.ambient) : parsed.ambient;
+
               let handLvl = parsed.ambient;
-              if (inCurr) {
-                handLvl = sampleHandCell(h, x, y, parsed.ambient);
+              if (h0Lvl < 10 && h1Lvl < 10) {
+                handLvl = hands[1].appear > hands[0].appear ? h1Lvl : h0Lvl;
+              } else if (h0Lvl < 10) {
+                handLvl = h0Lvl;
+              } else if (h1Lvl < 10) {
+                handLvl = h1Lvl;
+              } else {
+                handLvl = h0Lvl < h1Lvl ? h0Lvl : h1Lvl;
               }
 
               // Foreground hand cleanly occludes the face behind it; where bordering lit face
@@ -2333,11 +2359,17 @@
               let newLvl;
               if (handLvl < 10) {
                 newLvl = handLvl;
-              } else if (inCurr && inFace && baseLvl <= 8 && isNearHandEdge(h, x, y, parsed.ambient)) {
+              } else if (
+                inFace && baseLvl <= 8 && (
+                  (inC0 && isNearHandEdge(hands[0], x, y, parsed.ambient)) ||
+                  (inC1 && isNearHandEdge(hands[1], x, y, parsed.ambient))
+                )
+              ) {
                 newLvl = Math.min(8, Math.max(baseLvl + 3, 6));
               } else {
                 newLvl = handLvl < baseLvl ? handLvl : baseLvl;
               }
+
               if (newLvl !== c.lvl) {
                 c.lvl = newLvl;
                 const pool = POOLS[newLvl];
@@ -2358,9 +2390,10 @@
               if (changed) markDirty(c);
             }
           }
-
-          h.prevBox = currBox;
         }
+
+        hands[0].prevBox = currBoxes[0];
+        hands[1].prevBox = currBoxes[1];
 
         // 3. Ambient surrounding code field shimmer (every 3rd frame = ~150ms)
         if (doAmbientShimmer) {
@@ -2884,16 +2917,16 @@
         const sideIdx = vision.teaseSide < 0 ? 0 : 1;
         if (pick === "wink") {
           setWatchCue("Winked", "winked at you", 2200);
-          if (Math.random() < 0.55) summonHand(sideIdx, "peace", 2500, 0.56);
+          if (Math.random() < 0.35) summonHand(sideIdx, "open", 2800);
         } else if (pick === "brow") {
           setWatchCue("Raised brow", "raising a brow", 2200);
-          if (Math.random() < 0.55) summonHand(sideIdx, "chin", 2600, 0.72);
+          if (Math.random() < 0.55) summonHand(sideIdx, "chin", 3000);
         } else if (pick === "glance") {
           setWatchCue("Caught you", "caught you staring", 2200);
-          if (Math.random() < 0.60) summonHand(sideIdx, "point", 2400, 0.54);
+          if (Math.random() < 0.35) summonHand(sideIdx, "chin", 2600);
         } else {
           setWatchCue("Studying you", "studying you", 2200);
-          if (Math.random() < 0.45) summonHand(sideIdx, "wave", 2600, 0.58);
+          if (Math.random() < 0.45) summonHand(sideIdx, "open", 2800);
         }
       }
 
@@ -3023,28 +3056,25 @@
           vision.rightHandY += ((rightFlankY / rightFlankMotion) - vision.rightHandY) * 0.36;
         }
 
-        // Playfully mirror raised hands in real time (single or both hands!)
+        // Subtly mirror raised hands with natural open-palm gestural presence
         if (vision.leftHand > 0.34 && vision.rightHand > 0.34) {
-          const bothPose = Math.random() < 0.25 ? "peace" : "wave";
-          if (now > hands[0].until) summonHand(0, bothPose, 2100, 0.36 + vision.leftHandY * 0.44);
-          if (now > hands[1].until) summonHand(1, bothPose, 2100, 0.36 + vision.rightHandY * 0.44);
+          if (now > hands[0].until) summonHand(0, "open", 2400, 0.36 + vision.leftHandY * 0.44);
+          if (now > hands[1].until) summonHand(1, "open", 2400, 0.36 + vision.rightHandY * 0.44);
           if (now > vision.gestureUntil) {
-            vision.gestureUntil = now + 2000;
-            setWatchCue("Hands up", "mimicking your hands", 2000);
+            vision.gestureUntil = now + 2200;
+            setWatchCue("Following hands", "mirroring your hands", 2200);
           }
         } else if (vision.leftHand > 0.34 && now > hands[0].until) {
-          const pick = Math.random() < 0.28 ? "peace" : (Math.random() < 0.5 ? "wave" : "open");
-          summonHand(0, pick, 2200, 0.36 + vision.leftHandY * 0.44);
+          summonHand(0, "open", 2400, 0.36 + vision.leftHandY * 0.44);
           if (now > vision.gestureUntil) {
-            vision.gestureUntil = now + 1800;
-            setWatchCue(pick === "peace" ? "Peace sign" : "Mimicking hand", pick === "peace" ? "cheeky peace sign" : "mimicking your hand", 1800);
+            vision.gestureUntil = now + 2000;
+            setWatchCue("Following hand", "mirroring your hand", 2000);
           }
         } else if (vision.rightHand > 0.34 && now > hands[1].until) {
-          const pick = Math.random() < 0.28 ? "peace" : (Math.random() < 0.5 ? "wave" : "open");
-          summonHand(1, pick, 2200, 0.36 + vision.rightHandY * 0.44);
+          summonHand(1, "open", 2400, 0.36 + vision.rightHandY * 0.44);
           if (now > vision.gestureUntil) {
-            vision.gestureUntil = now + 1800;
-            setWatchCue(pick === "peace" ? "Peace sign" : "Mimicking hand", pick === "peace" ? "cheeky peace sign" : "mimicking your hand", 1800);
+            vision.gestureUntil = now + 2000;
+            setWatchCue("Following hand", "mirroring your hand", 2000);
           }
         }
 
@@ -3179,13 +3209,12 @@
             motionHist = [];
 
             const bothHands = leftTotal > 4200 && rightTotal > 4200;
-            const wavePose = Math.random() < 0.25 ? "peace" : "wave";
             if (bothHands) {
-              summonHand(0, wavePose, 2900, 0.48);
-              summonHand(1, wavePose, 2900, 0.48);
+              summonHand(0, "open", 2900, 0.48);
+              summonHand(1, "open", 2900, 0.48);
             } else {
               const sideIdx = leftTotal >= rightTotal ? 0 : 1;
-              summonHand(sideIdx, wavePose, 2900, sideIdx === 0 ? 0.38 + vision.leftHandY * 0.4 : 0.38 + vision.rightHandY * 0.4);
+              summonHand(sideIdx, "open", 2900, sideIdx === 0 ? 0.38 + vision.leftHandY * 0.4 : 0.38 + vision.rightHandY * 0.4);
             }
 
             setWatchCue("Waving back", "waving back", 2800);
@@ -3283,11 +3312,11 @@
           clearInterval(camLoopTimer);
           camLoopTimer = setInterval(analyzeWebcamFrame, 85); // ~12fps local body-language tracking
 
-          // Immediate playful "I see you" wink + welcoming little floating hand wave!
+          // Subtle "I see you" acknowledgement when camera opens
           setTimeout(() => {
             if (vision.active && headMode === "idle") {
               triggerPlayfulTease("wink");
-              summonHand(1, "wave", 2500, 0.56);
+              summonHand(1, "open", 2600);
               setWatchCue("Spotted you", "spotted you", 2400);
             }
           }, 650);
@@ -3994,7 +4023,7 @@
               lastCursorHandAt = now;
               wiggleFlips = 0;
               const sideIdx = nx < 0 ? 0 : 1;
-              const pose = Math.random() < 0.28 ? "peace" : "wave";
+              const pose = Math.random() < 0.72 ? "open" : "chin";
               summonHand(sideIdx, pose, 2800, Math.max(0.40, Math.min(0.74, (ny + 1) * 0.36 + 0.24)));
             }
           }
