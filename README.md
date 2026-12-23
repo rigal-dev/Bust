@@ -1,6 +1,6 @@
 # Bust
 
-Framed full-viewport living ASCII portrait studies that can converse via the Gemini API.
+Framed full-viewport living ASCII portrait studies that can converse via the Gemini API and react to your live video feed and body language.
 
 Live: https://rigal-dev.github.io/Bust/
 
@@ -9,8 +9,15 @@ Live: https://rigal-dev.github.io/Bust/
 Click **Key** in the bottom margin and paste a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). The key is stored only in your browser's `localStorage` and sent directly to `generativelanguage.googleapis.com` via the `x-goog-api-key` header.
 
 - Type in the bottom bar or use **Mic** (Web Speech API) to speak.
-- Replies are spoken aloud via browser SpeechSynthesis (toggleable with **Audio**) with real-time ASCII facial animations: jaw drop, mouth articulation, natural blinks, eyebrow raises, and conversational head nods/tilt.
+- Replies are spoken aloud via browser SpeechSynthesis (toggleable with **Audio**) with real-time ASCII facial animations: jaw drop, mouth articulation, natural blinks, eyebrow raises, warm smiles, and conversational head nods/tilt.
 - Click **Test voice** inside the Key drawer to preview the talking animations without an API key.
+
+## Live video feed & body-language reactions
+
+Click **Cam** in the bottom margin to enable your front camera (strictly opt-in; click **Cam** again to stop all camera tracks immediately).
+
+- **Real-time local reactions (zero latency, works even without an API key):** Bust tracks your position and movement at ~12fps locally in the browser—following you with its eyes and subtle head tilt, perking up when you lean in, nodding back when you nod, tilting curiously on a head shake, and smiling/greeting when you wave.
+- **Multimodal Gemini Vision:** When **Cam** is on and a Gemini key is saved, Bust sees a fresh snapshot when you talk, spontaneously reacts to clear gestures (with cooldown), or comments immediately when you click the small corner preview thumbnail.
 
 ## Adding new portraits
 

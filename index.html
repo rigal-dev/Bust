@@ -372,6 +372,70 @@
       opacity: 1;
     }
 
+    /* Discreet corner webcam monitor shown only while Cam is active */
+    .cam-pip {
+      position: fixed;
+      top: max(calc(var(--frame) + 12px), calc(env(safe-area-inset-top) + 12px));
+      right: max(calc(var(--frame) + 12px), calc(env(safe-area-inset-right) + 12px));
+      z-index: 16;
+      display: none;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .cam-pip.is-open {
+      display: flex;
+    }
+
+    .cam-frame {
+      width: 92px;
+      height: 69px;
+      overflow: hidden;
+      border: 1px solid rgba(233, 223, 206, 0.42);
+      background: var(--ink);
+      box-shadow: 0 4px 16px rgba(21, 18, 15, 0.28);
+      position: relative;
+    }
+
+    .cam-video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      filter: grayscale(1) sepia(0.24) contrast(1.12);
+      display: block;
+    }
+
+    .cam-status {
+      padding: 2px 6px;
+      background: var(--paper-soft);
+      border: 1px solid rgba(21, 18, 15, 0.14);
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+
+    .cam-status.is-reacting {
+      color: var(--accent);
+      border-color: rgba(185, 68, 38, 0.45);
+    }
+
+    .dot.is-live {
+      background: var(--accent);
+      animation: livePulse 1.6s ease-in-out infinite;
+    }
+
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
     #file-input {
       display: none;
     }
@@ -404,6 +468,13 @@
     <div id="subtitle" class="subtitle"></div>
   </div>
 
+  <div id="cam-pip" class="cam-pip" title="Click for Bust to react to your current expression or posture">
+    <div class="cam-frame">
+      <video id="cam-video" class="cam-video" autoplay playsinline muted></video>
+    </div>
+    <span id="cam-status" class="cam-status">Watching</span>
+  </div>
+
   <footer class="hud">
     <div class="hud-group">
       <span class="brand">Bust</span>
@@ -423,6 +494,10 @@
     </form>
 
     <div class="hud-group">
+      <button id="cam-btn" class="hud-btn" type="button" title="Let Bust see your video feed and react to your body language">
+        <span id="cam-dot" class="dot is-ok"></span>Cam
+      </button>
+      <span class="sep">·</span>
       <button id="voice-btn" class="hud-btn" type="button" title="Toggle spoken audio">Audio</button>
       <span class="sep">·</span>
       <button id="key-btn" class="hud-btn" type="button" title="Gemini API key">
@@ -473,6 +548,11 @@
       const talkForm = document.getElementById("talk-form");
       const talkInput = document.getElementById("talk-input");
       const micBtn = document.getElementById("mic-btn");
+      const camBtn = document.getElementById("cam-btn");
+      const camDot = document.getElementById("cam-dot");
+      const camPip = document.getElementById("cam-pip");
+      const camVideo = document.getElementById("cam-video");
+      const camStatus = document.getElementById("cam-status");
       const voiceBtn = document.getElementById("voice-btn");
       const keyBtn = document.getElementById("key-btn");
       const keyDot = document.getElementById("key-dot");
@@ -499,8 +579,11 @@
       const SYSTEM_INSTRUCTION =
         "You are Bust, a living monochrome ASCII portrait head floating in a warm framed void. " +
         "Respond conversationally as a calm, witty, thoughtful human presence—slightly dry, warm, " +
-        "and concise. Keep replies to 1 to 3 short spoken sentences. Never use markdown, bullet points, " +
-        "asterisks, or emojis because your words are spoken aloud.";
+        "and concise. When a live camera view of the viewer is attached, you can see their face, " +
+        "expression, posture, and gestures: weave natural, perceptive observations about their body " +
+        "language into your reply when relevant, without saying 'in the image' or 'from your camera'. " +
+        "Keep replies to 1 to 3 short spoken sentences. Never use markdown, bullet points, asterisks, " +
+        "or emojis because your words are spoken aloud.";
 
       // 12-level depth character pools (0 = luminous warm paper, 11 = thickest dark ink)
       const POOLS = [
@@ -577,13 +660,28 @@
       const rig = {
         jawOpen: 0,      // 0..1 vertical mouth opening + chin drop
         mouthWide: 0,    // -0.3..0.4 horizontal vowel shaping
+        smile: 0,        // 0..1 subtle warm mouth-corner lift
         browRaise: 0,    // 0..1 expressive eyebrow lift
         headDx: 0,       // horizontal sway (normalized portrait units)
         headDy: 0,       // vertical nod/breath
         headTilt: 0,     // radians subtle tilt around neck pivot
         gazeX: 0,        // subtle eye look left/right
         gazeY: 0,        // subtle eye look up/down
-        energy: 0        // vocal amplitude pulse
+        energy: 0        // vocal/reaction shimmer pulse
+      };
+
+      // Real-time local webcam body-language state
+      const vision = {
+        active: false,
+        lookX: 0,          // -1 (left) to +1 (right) viewer position
+        lookY: 0,          // -1 (up) to +1 (down) viewer position
+        motion: 0,         // 0..1 overall body motion energy
+        lean: 0,           // 0..1 leaning closer to screen
+        nodPulse: 0,       // 0..1 decaying responsive head nod
+        shakePulse: 0,     // 0..1 decaying puzzled head tilt on head-shake
+        wavePulse: 0,      // 0..1 decaying warm greeting reaction on wave
+        lastGesture: "",
+        gestureUntil: 0
       };
 
       // Speech cadence driver (real-time syllable/phoneme pulses + SpeechSynthesis boundaries)
@@ -727,6 +825,15 @@
               const vFade = sy > 0.81 ? Math.max(0, 1 - (sy - 0.81) / 0.09) : 1.0;
               sy -= jawDrop * hWeight * vFade;
             }
+          }
+        } else if (rig.smile > 0.02 && sy > 0.61 && sy < 0.70) {
+          // Subtle warm smile: gently lift left & right mouth corners upward
+          const leftC = Math.hypot((sx - 0.39) / 0.065, (sy - 0.655) / 0.036);
+          const rightC = Math.hypot((sx - 0.61) / 0.065, (sy - 0.655) / 0.036);
+          const cDist = Math.min(leftC, rightC);
+          if (cDist < 1.0) {
+            const cw = 0.5 * (1 + Math.cos(Math.PI * cDist));
+            sy += rig.smile * 0.011 * cw;
           }
         }
 
@@ -893,9 +1000,14 @@
         drawAll();
       }
 
-      // Advance facial rig kinematics at ~20fps so talking, blinking, and nodding look alive
+      // Advance facial rig kinematics at ~20fps so talking, blinking, nodding & camera reactions look alive
       function stepRig(dt) {
         animTime += dt;
+
+        // Decay transient gesture reaction pulses smoothly
+        vision.nodPulse = Math.max(0, vision.nodPulse - dt * 0.95);
+        vision.shakePulse = Math.max(0, vision.shakePulse - dt * 0.90);
+        vision.wavePulse = Math.max(0, vision.wavePulse - dt * 0.65);
 
         // Natural blinking
         if (!blinkActive && animTime >= nextBlinkAt) {
@@ -917,6 +1029,7 @@
         // Target rig poses per behavioral state
         let tJaw = 0;
         let tWide = 0;
+        let tSmile = 0;
         let tBrow = 0;
         let tDx = 0;
         let tDy = Math.sin(animTime * 1.15) * 0.0035; // gentle breathing
@@ -954,17 +1067,61 @@
           tGazeX = Math.sin(animTime * 0.35) * 0.004;
         }
 
+        // Layer live webcam body-language reactions cleanly on top of any state
+        if (vision.active) {
+          const trackWeight = headMode === "thinking" ? 0.35 : 1.0;
+
+          // Eye contact & head following as the viewer moves left/right/up/down
+          tGazeX += vision.lookX * 0.022 * trackWeight;
+          tGazeY += vision.lookY * 0.012 * trackWeight;
+          tDx += vision.lookX * 0.022 * trackWeight;
+          tDy += vision.lookY * 0.012 * trackWeight;
+          tTilt += vision.lookX * 0.042 * trackWeight;
+
+          // Leaning in closer: attentive brow lift & slight focused forward perk
+          if (vision.lean > 0.12) {
+            tBrow += vision.lean * 0.42;
+            tDy -= vision.lean * 0.007;
+            tSmile += vision.lean * 0.28;
+          }
+
+          // Mirror friendly head nod when viewer nods
+          if (vision.nodPulse > 0.02) {
+            tDy += Math.sin(animTime * 11.5) * 0.018 * vision.nodPulse;
+            tSmile += 0.65 * vision.nodPulse;
+            tBrow += 0.25 * vision.nodPulse;
+          }
+
+          // Curious tilt + raised brows when viewer shakes their head
+          if (vision.shakePulse > 0.02) {
+            tTilt += Math.sin(animTime * 8.0) * 0.055 * vision.shakePulse;
+            tBrow += 0.72 * vision.shakePulse;
+          }
+
+          // Warm greeting on wave: raised brows, smile, friendly double-nod
+          if (vision.wavePulse > 0.02) {
+            tBrow += 0.78 * vision.wavePulse;
+            tSmile += 0.95 * vision.wavePulse;
+            tDy += Math.sin(animTime * 10.5) * 0.016 * vision.wavePulse;
+            tTilt += 0.036 * vision.wavePulse;
+          }
+        }
+
         const fast = Math.min(1, dt * 18);
         const smooth = Math.min(1, dt * 6.5);
         rig.jawOpen += (tJaw - rig.jawOpen) * fast;
         rig.mouthWide += (tWide - rig.mouthWide) * fast;
-        rig.browRaise += (tBrow - rig.browRaise) * smooth;
+        rig.smile += (Math.min(1, tSmile) - rig.smile) * smooth;
+        rig.browRaise += (Math.min(1, tBrow) - rig.browRaise) * smooth;
         rig.headDx += (tDx - rig.headDx) * smooth;
         rig.headDy += (tDy - rig.headDy) * smooth;
         rig.headTilt += (tTilt - rig.headTilt) * smooth;
         rig.gazeX += (tGazeX - rig.gazeX) * smooth;
         rig.gazeY += (tGazeY - rig.gazeY) * smooth;
-        rig.energy = headMode === "talking" ? rig.jawOpen : (headMode === "thinking" ? 0.4 : 0);
+        rig.energy = Math.max(
+          headMode === "talking" ? rig.jawOpen : (headMode === "thinking" ? 0.4 : 0),
+          vision.active ? Math.min(1, vision.wavePulse * 0.85 + vision.nodPulse * 0.45 + vision.motion * 0.3) : 0
+        );
 
         // Store effective blink value back cleanly for sampler
         blinkProgressForSampler = effectiveBlink;
@@ -1029,7 +1186,9 @@
                 const pool = POOLS[c.lvl];
                 c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
                 c.jitter = (Math.random() - 0.5) * (c.lvl >= 9 ? 0.06 : 0.12);
-                const sparkChance = headMode === "thinking" ? 0.014 : (headMode === "talking" ? 0.008 : 0.0045);
+                const sparkChance = headMode === "thinking"
+                  ? 0.014
+                  : (headMode === "talking" || vision.wavePulse > 0.2 ? 0.009 : 0.0045);
                 if (c.lvl >= 6 && Math.random() < sparkChance) {
                   c.spark = 2 + Math.floor(Math.random() * 3);
                 }
@@ -1150,8 +1309,338 @@
         }, fallbackMs);
       }
 
-      // ── Gemini API Client ──────────────────────────────────────────────────
-      async function askGemini(userText) {
+      // ── Live Webcam Body-Language Vision Engine ────────────────────────────
+      let camStream = null;
+      let camLoopTimer = null;
+      const VW = 64;
+      const VH = 48;
+      const camWork = document.createElement("canvas");
+      camWork.width = VW;
+      camWork.height = VH;
+      const camCtx = camWork.getContext("2d", { willReadFrequently: true });
+
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = 384;
+      snapCanvas.height = 288;
+      const snapCtx = snapCanvas.getContext("2d");
+
+      let prevLuma = null;
+      let baseCoverage = 0;
+      let prevCx = 0;
+      let prevCy = 0;
+      let motionHist = []; // recent { vx, vy, flank, ts } samples for nod/shake/wave
+      let lastAutoReactionAt = 0;
+      let lastGestureNoticeAt = 0;
+
+      function setCamStatus(label, isReacting) {
+        camStatus.textContent = label;
+        camStatus.classList.toggle("is-reacting", Boolean(isReacting));
+      }
+
+      function captureCameraFrameBase64() {
+        if (!vision.active || !camVideo || camVideo.readyState < 2) return null;
+        try {
+          snapCtx.save();
+          snapCtx.translate(snapCanvas.width, 0);
+          snapCtx.scale(-1, 1);
+          snapCtx.drawImage(camVideo, 0, 0, snapCanvas.width, snapCanvas.height);
+          snapCtx.restore();
+          const dataUrl = snapCanvas.toDataURL("image/jpeg", 0.72);
+          return dataUrl.split(",")[1] || null;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function maybeTriggerGeminiReaction(gestureLabel, promptHint, force) {
+        const now = Date.now();
+        if (!getApiKey()) return;
+        if (headMode !== "idle") return;
+        if (!force && now - lastAutoReactionAt < 16000) return;
+        lastAutoReactionAt = now;
+        askGemini(promptHint, { spontaneous: true, statusLabel: `Noticing ${gestureLabel}…` });
+      }
+
+      function analyzeWebcamFrame() {
+        if (!vision.active || !visible || !camVideo || camVideo.readyState < 2) return;
+
+        // Draw mirrored 64x48 luminance frame for low-CPU local tracking
+        camCtx.save();
+        camCtx.translate(VW, 0);
+        camCtx.scale(-1, 1);
+        camCtx.drawImage(camVideo, 0, 0, VW, VH);
+        camCtx.restore();
+
+        const rgba = camCtx.getImageData(0, 0, VW, VH).data;
+        const curr = new Float32Array(VW * VH);
+        for (let i = 0, p = 0; i < curr.length; i++, p += 4) {
+          curr[i] = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+        }
+
+        if (!prevLuma) {
+          prevLuma = curr;
+          return;
+        }
+
+        let sumW = 0;
+        let sumX = 0;
+        let sumY = 0;
+        let totalDiff = 0;
+        let leftFlankMotion = 0;
+        let rightFlankMotion = 0;
+        let centerActive = 0;
+        let centerCount = 0;
+
+        for (let y = 0; y < VH; y++) {
+          const ny = y / (VH - 1);
+          const row = y * VW;
+          for (let x = 0; x < VW; x++) {
+            const nx = x / (VW - 1);
+            const idx = row + x;
+            const d = Math.abs(curr[idx] - prevLuma[idx]);
+            totalDiff += d;
+
+            if (d > 14) {
+              const w = d - 14;
+              sumW += w;
+              sumX += nx * w;
+              sumY += ny * w;
+
+              if (ny < 0.80) {
+                if (nx < 0.28) leftFlankMotion += w;
+                else if (nx > 0.72) rightFlankMotion += w;
+              }
+            }
+
+            // Estimate foreground mass in upper-center zone for lean-in proximity cue
+            if (nx > 0.25 && nx < 0.75 && ny > 0.12 && ny < 0.78) {
+              centerCount++;
+              // Contrast against outer upper corners
+              const cornerAvg = (curr[2] + curr[VW - 3]) * 0.5;
+              if (Math.abs(curr[idx] - cornerAvg) > 26) centerActive++;
+            }
+          }
+        }
+
+        prevLuma = curr;
+
+        const now = Date.now();
+        const avgDiff = totalDiff / (VW * VH);
+        const motionNorm = Math.min(1, Math.max(0, (avgDiff - 2.2) / 16));
+        vision.motion += (motionNorm - vision.motion) * 0.35;
+
+        // Track lean-in proximity smoothly against adaptive baseline
+        const coverage = centerActive / Math.max(1, centerCount);
+        if (baseCoverage === 0) {
+          baseCoverage = coverage;
+        } else {
+          baseCoverage += (coverage - baseCoverage) * 0.008;
+        }
+        const leanDelta = Math.max(0, (coverage - baseCoverage - 0.08) / 0.24);
+        vision.lean += (Math.min(1, leanDelta) - vision.lean) * 0.14;
+
+        // Track viewer's motion centroid for natural eye-contact & head following
+        let vx = 0;
+        let vy = 0;
+        if (sumW > 260) {
+          const cx = (sumX / sumW - 0.5) * 2; // -1..+1
+          const cy = (sumY / sumW - 0.5) * 2; // -1..+1
+          vx = cx - prevCx;
+          vy = cy - prevCy;
+          prevCx = cx;
+          prevCy = cy;
+
+          vision.lookX += (Math.max(-1, Math.min(1, cx)) - vision.lookX) * 0.22;
+          vision.lookY += (Math.max(-1, Math.min(1, cy)) - vision.lookY) * 0.20;
+        } else {
+          // Gently relax toward center when completely still
+          vision.lookX *= 0.96;
+          vision.lookY *= 0.96;
+        }
+
+        const flankEnergy = Math.max(leftFlankMotion, rightFlankMotion);
+        motionHist.push({ vx, vy, flank: flankEnergy, ts: now });
+        while (motionHist.length && now - motionHist[0].ts > 1100) {
+          motionHist.shift();
+        }
+
+        // Gesture recognition over the rolling 1.1s window
+        if (motionHist.length >= 6 && now - lastGestureNoticeAt > 1800) {
+          let sumVxAbs = 0;
+          let sumVyAbs = 0;
+          let flipsX = 0;
+          let flipsY = 0;
+          let prevSignX = 0;
+          let prevSignY = 0;
+          let flankHits = 0;
+
+          for (let i = 0; i < motionHist.length; i++) {
+            const h = motionHist[i];
+            sumVxAbs += Math.abs(h.vx);
+            sumVyAbs += Math.abs(h.vy);
+            if (Math.abs(h.vx) > 0.045) {
+              const s = h.vx > 0 ? 1 : -1;
+              if (prevSignX && s !== prevSignX) flipsX++;
+              prevSignX = s;
+            }
+            if (Math.abs(h.vy) > 0.045) {
+              const s = h.vy > 0 ? 1 : -1;
+              if (prevSignY && s !== prevSignY) flipsY++;
+              prevSignY = s;
+            }
+            if (h.flank > 1900) flankHits++;
+          }
+
+          if (flankHits >= 3) {
+            // Viewer waved hand on left or right side of frame
+            vision.wavePulse = 1.0;
+            vision.lastGesture = "Wave";
+            vision.gestureUntil = now + 2600;
+            lastGestureNoticeAt = now;
+            motionHist = [];
+            setCamStatus("Wave", true);
+            maybeTriggerGeminiReaction(
+              "wave",
+              "The viewer just waved at you. Look at their expression and body language and greet them back naturally in 1 or 2 brief spoken sentences.",
+              false
+            );
+          } else if (flipsY >= 2 && sumVyAbs > 0.42 && sumVyAbs > sumVxAbs * 1.25) {
+            // Viewer nodded up and down
+            vision.nodPulse = 1.0;
+            vision.lastGesture = "Nod";
+            vision.gestureUntil = now + 2200;
+            lastGestureNoticeAt = now;
+            motionHist = [];
+            setCamStatus("Nod", true);
+            maybeTriggerGeminiReaction(
+              "nod",
+              "The viewer just nodded at you. Acknowledge their nod and expression with a brief, natural 1-sentence remark.",
+              false
+            );
+          } else if (flipsX >= 2 && sumVxAbs > 0.45 && sumVxAbs > sumVyAbs * 1.25) {
+            // Viewer shook their head side to side
+            vision.shakePulse = 1.0;
+            vision.lastGesture = "Shake";
+            vision.gestureUntil = now + 2200;
+            lastGestureNoticeAt = now;
+            motionHist = [];
+            setCamStatus("Head shake", true);
+            maybeTriggerGeminiReaction(
+              "head shake",
+              "The viewer just shook their head at you. React playfully and naturally to their expression in 1 brief spoken sentence.",
+              false
+            );
+          }
+        }
+
+        // Update tiny PiP status label cleanly
+        if (now > vision.gestureUntil) {
+          if (vision.lean > 0.45) {
+            setCamStatus("Leaning in", true);
+          } else if (vision.motion > 0.20) {
+            setCamStatus("Tracking", false);
+          } else {
+            setCamStatus("Watching", false);
+          }
+        }
+      }
+
+      async function startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showSubtitle("Camera access is not available in this browser.", true, 4000);
+          return;
+        }
+        try {
+          setCamStatus("Starting…", false);
+          camStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+            audio: false
+          });
+          camVideo.srcObject = camStream;
+          await camVideo.play().catch(() => {});
+
+          vision.active = true;
+          prevLuma = null;
+          baseCoverage = 0;
+          motionHist = [];
+          camPip.classList.add("is-open");
+          camBtn.classList.add("is-active");
+          camDot.classList.remove("is-ok");
+          camDot.classList.add("is-live");
+          setCamStatus("Watching", false);
+
+          clearInterval(camLoopTimer);
+          camLoopTimer = setInterval(analyzeWebcamFrame, 85); // ~12fps local body-language tracking
+
+          showSubtitle(
+            getApiKey()
+              ? "Camera active — move, nod, wave, or talk."
+              : "Camera active — tracking your movement & gestures locally.",
+            true,
+            3400
+          );
+        } catch (err) {
+          stopCamera();
+          const denied = err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+          showSubtitle(denied ? "Camera permission denied." : "Could not access camera.", true, 4200);
+        }
+      }
+
+      function stopCamera() {
+        clearInterval(camLoopTimer);
+        camLoopTimer = null;
+        if (camStream) {
+          camStream.getTracks().forEach((t) => {
+            try { t.stop(); } catch (_) {}
+          });
+          camStream = null;
+        }
+        camVideo.srcObject = null;
+        vision.active = false;
+        vision.lookX = 0;
+        vision.lookY = 0;
+        vision.motion = 0;
+        vision.lean = 0;
+        vision.nodPulse = 0;
+        vision.shakePulse = 0;
+        vision.wavePulse = 0;
+        prevLuma = null;
+        motionHist = [];
+
+        camPip.classList.remove("is-open");
+        camBtn.classList.remove("is-active");
+        camDot.classList.remove("is-live");
+        camDot.classList.add("is-ok");
+      }
+
+      camBtn.addEventListener("click", () => {
+        if (vision.active) {
+          stopCamera();
+          showSubtitle("Camera off.", true, 2000);
+        } else {
+          startCamera();
+        }
+      });
+
+      camPip.addEventListener("click", () => {
+        if (!vision.active) return;
+        if (!getApiKey()) {
+          openKeyModal();
+          showSubtitle("Add a Gemini API key so Bust can comment on what it sees.", true, 4000);
+          return;
+        }
+        maybeTriggerGeminiReaction(
+          "look",
+          "Observe the viewer's current facial expression, posture, and body language and react naturally in 1 or 2 brief spoken sentences.",
+          true
+        );
+      });
+
+      window.addEventListener("pagehide", stopCamera);
+
+      // ── Gemini API Client (Multimodal Text + Live Camera Frame) ────────────
+      async function askGemini(userText, opts) {
+        const options = opts || {};
         const apiKey = getApiKey();
         if (!apiKey) {
           openKeyModal();
@@ -1161,10 +1650,16 @@
 
         stopSpeaking();
         headMode = "thinking";
-        showSubtitle("Thinking…", true, 0);
+        showSubtitle(options.statusLabel || (vision.active ? "Looking & thinking…" : "Thinking…"), true, 0);
 
-        const nextHistory = conversation.slice(-10);
-        nextHistory.push({ role: "user", parts: [{ text: userText }] });
+        // Attach a fresh mirrored webcam frame when Cam is live
+        const frameB64 = vision.active ? captureCameraFrameBase64() : null;
+        const requestParts = frameB64
+          ? [{ inline_data: { mime_type: "image/jpeg", data: frameB64 } }, { text: userText }]
+          : [{ text: userText }];
+
+        const historyBase = conversation.slice(-10);
+        const requestContents = [...historyBase, { role: "user", parts: requestParts }];
 
         const savedModel = (() => {
           try { return localStorage.getItem(MODEL_STORAGE_KEY); } catch (_) { return null; }
@@ -1186,7 +1681,7 @@
                 },
                 body: JSON.stringify({
                   system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-                  contents: nextHistory,
+                  contents: requestContents,
                   generationConfig: {
                     temperature: 0.8,
                     maxOutputTokens: 180
@@ -1205,7 +1700,13 @@
 
               if (reply) {
                 try { localStorage.setItem(MODEL_STORAGE_KEY, model); } catch (_) {}
-                conversation = [...nextHistory, { role: "model", parts: [{ text: reply }] }].slice(-12);
+                // Store lightweight text-only turns in history (never bloat with old JPEGs)
+                const storedUserText = options.spontaneous ? `[viewer gesture: ${userText}]` : userText;
+                conversation = [
+                  ...historyBase,
+                  { role: "user", parts: [{ text: storedUserText }] },
+                  { role: "model", parts: [{ text: reply }] }
+                ].slice(-12);
                 speakReply(reply);
                 return;
               }
