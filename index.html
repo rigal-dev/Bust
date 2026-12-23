@@ -785,7 +785,7 @@
       let pBox = { ox: 0, oy: 0, w: 1, h: 1, x0: 0, y0: 0, x1: 0, y1: 0 };
 
       let cells = [];
-      let pointer = { x: -999, y: -999, active: false };
+      let pointer = { x: -999, y: -999, nx: 0, ny: 0, prox: 0, active: false, wheelZ: 0, wheelLastAt: 0 };
       let phase = 0;
       let visible = true;
       const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -807,7 +807,8 @@
         browLeft: 0,     // -0.3..1.2 independent left brow raise
         browRight: 0,    // -0.3..1.2 independent right brow raise
         winkRight: 0,    // 0..1 independent right-eye wink
-        headScale: 1,    // 0.93..1.12 physical lean-in / pull-back zoom
+        headZ: 0,        // -1 (deep back in void) .. +1 (looming forward toward frame)
+        headScale: 1,    // 0.82..1.18 physical perspective scale driven by headZ
         headDx: 0,       // horizontal sway (normalized portrait units)
         headDy: 0,       // vertical nod/breath
         headTilt: 0,     // radians tilt around neck pivot
@@ -1040,9 +1041,9 @@
         const ox = Math.floor((cols - w) / 2);
         const oy = Math.floor((rows - h) / 2);
 
-        // Generous margin around head box so playful leans, tilts, and zoom-ins never clip
-        const padX = Math.max(6, Math.ceil(w * 0.11));
-        const padY = Math.max(6, Math.ceil(h * 0.11));
+        // Generous margin around head box so forward Z-looming, tilts, and leans never clip
+        const padX = Math.max(8, Math.ceil(w * 0.18));
+        const padY = Math.max(8, Math.ceil(h * 0.18));
         return {
           ox, oy, w, h,
           x0: Math.max(0, ox - padX),
@@ -1052,18 +1053,34 @@
         };
       }
 
+      // Apply atmospheric Z-depth shading: fades softly into dark void when receding,
+      // and gains crisp sculptural foreground highlight relief when moving forward.
+      function applyDepthTone(lvl, ambient) {
+        if (lvl === ambient) return lvl;
+        const z = rig.headZ;
+        if (z < -0.03) {
+          // Receding backwards into the dark ASCII void
+          return Math.min(ambient, Math.round(lvl + (ambient - lvl) * (-z) * 0.34));
+        }
+        if (z > 0.03 && lvl < 9) {
+          // Moving forward toward the frame: brighter highlight relief against deep shadows
+          return Math.max(0, Math.round(lvl - z * 1.15 * (1 - lvl / 10)));
+        }
+        return lvl;
+      }
+
       // Evaluate animated portrait depth level (0..11) at normalized portrait coords (nx, ny)
       function sampleAnimatedPortrait(parsed, nx, ny) {
         const ambient = parsed.ambient;
 
-        // 1. Whole-head sway, nod, lean-in scale, and rotation around neck pivot (0.50, 0.86)
+        // 1. Whole-head sway, nod, Z-depth perspective scale, and rotation around neck pivot (0.50, 0.86)
         let sx = nx - rig.headDx;
         let sy = ny - rig.headDy;
 
         if (Math.abs(rig.headScale - 1) > 0.001) {
           const invScale = 1 / rig.headScale;
           sx = 0.50 + (sx - 0.50) * invScale;
-          sy = 0.52 + (sy - 0.52) * invScale;
+          sy = 0.51 + (sy - 0.51) * invScale;
         }
 
         if (Math.abs(rig.headTilt) > 0.0004) {
@@ -1095,7 +1112,7 @@
           if (md2 < 1.0) {
             // Subtle upper teeth glint right beneath upper lip on wide open vowels
             if (rig.jawOpen > 0.34 && mdy > -0.78 && mdy < -0.22 && Math.abs(mdx) < 0.66) {
-              return 2;
+              return applyDepthTone(2, ambient);
             }
             // Deep dark oral cavity (rich thick glyphs inside open mouth)
             return md2 < 0.58 ? 11 : 9;
@@ -1154,9 +1171,9 @@
               // Upper eyelid sweeps down across eye opening, leaving a crisp closed lash crease
               const lidY = 0.409 + lidClose * 0.033;
               if (sy < lidY - 0.006) {
-                return 2; // smooth eyelid skin tone
+                return applyDepthTone(2, ambient); // smooth eyelid skin tone
               } else if (sy <= lidY + 0.005) {
-                return 8; // crisp closed lash line
+                return applyDepthTone(8, ambient); // crisp closed lash line
               }
             }
             // Expressive iris gaze shift so eye-contact lock is clearly readable
@@ -1169,7 +1186,7 @@
 
         const ix = Math.max(0, Math.min(parsed.cols - 1, Math.floor(sx * parsed.cols)));
         const iy = Math.max(0, Math.min(parsed.rows - 1, Math.floor(sy * parsed.rows)));
-        return parsed.buf[iy * parsed.cols + ix];
+        return applyDepthTone(parsed.buf[iy * parsed.cols + ix], ambient);
       }
 
       function drawSingleCell(c, tier) {
@@ -1333,7 +1350,8 @@
         let tBrowL = 0;
         let tBrowR = 0;
         let tWinkR = 0;
-        let tScale = 1.0;
+        // Organic slow Z-depth float: gently drifts forward toward the frame and recedes into the dark void
+        let tZ = Math.sin(animTime * 0.42) * 0.22 + Math.sin(animTime * 0.19 + 1.1) * 0.14;
         let tDx = 0;
         let tDy = Math.sin(animTime * 1.15) * 0.0035; // gentle breathing
         let tTilt = Math.sin(animTime * 0.55) * 0.008;
@@ -1343,11 +1361,18 @@
         sampleMicLevel();
         speechActivityPulse = Math.max(0, speechActivityPulse - dt * 1.45);
 
+        // Gently relax manual scroll-wheel Z offset after ~6s of idle scrolling
+        if (Math.abs(pointer.wheelZ) > 0.002 && Date.now() - pointer.wheelLastAt > 6000) {
+          pointer.wheelZ *= Math.max(0, 1 - dt * 0.35);
+        }
+        tZ += pointer.wheelZ;
+
         if (headMode === "listening") {
           const voiceIn = Math.max(micLevel, speechActivityPulse * 0.55);
           const b = 0.26 + Math.sin(animTime * 1.8) * 0.08 + voiceIn * 0.34;
           tBrowL = b;
           tBrowR = b;
+          tZ += 0.20 + voiceIn * 0.14; // leans slightly forward to listen
           tTilt = 0.022 + Math.sin(animTime * 0.9) * 0.006 + voiceIn * 0.014;
           tDy = -0.004 + Math.sin(animTime * 1.4) * 0.003 + voiceIn * Math.sin(animTime * 5.2) * 0.006;
           tSmile = voiceIn * 0.22;
@@ -1355,6 +1380,7 @@
           const b = 0.45 + Math.sin(animTime * 2.2) * 0.14;
           tBrowL = b * 1.08;
           tBrowR = b * 0.72;
+          tZ -= 0.22; // drifts slightly backwards into thoughtful shadow
           tTilt = -0.024 + Math.sin(animTime * 1.1) * 0.010;
           tGazeX = 0.014 * Math.sin(animTime * 0.8 + 0.6);
           tGazeY = -0.007;
@@ -1372,6 +1398,7 @@
           const b = 0.22 + Math.max(0, Math.sin(animTime * 3.1)) * 0.52 + speechKick * 0.25;
           tBrowL = b;
           tBrowR = b;
+          tZ += 0.14 + speechKick * 0.10;
           tDx = Math.sin(animTime * 1.9) * 0.011;
           tDy = Math.sin(animTime * 3.7) * 0.010 + speechKick * 0.006; // conversational nod
           tTilt = Math.sin(animTime * 1.45) * 0.032; // expressive ±1.8° conversational tilt
@@ -1379,6 +1406,26 @@
         } else {
           // Calm alive idle with occasional subtle gaze drift
           tGazeX = Math.sin(animTime * 0.35) * 0.004;
+        }
+
+        // Subtle cursor reaction: eyes, slight head turn/tilt, and gentle Z-pull toward pointer
+        if (pointer.active) {
+          const cursorWeight = vision.active ? 0.38 : 1.0;
+          const parallax = 1 + rig.headZ * 0.28;
+          tGazeX += pointer.nx * 0.026 * cursorWeight;
+          tGazeY += pointer.ny * 0.014 * cursorWeight;
+          tDx += pointer.nx * 0.024 * cursorWeight * parallax;
+          tDy += pointer.ny * 0.013 * cursorWeight * parallax;
+          tTilt += pointer.nx * 0.038 * cursorWeight;
+
+          // Hovering close to the face draws Bust forward; edges let it recede slightly back
+          tZ += (pointer.prox * 0.32 - (1 - pointer.prox) * 0.16) * cursorWeight;
+          if (pointer.prox > 0.25 && headMode === "idle") {
+            const p = (pointer.prox - 0.25) / 0.75;
+            tBrowL += p * 0.22 * cursorWeight;
+            tBrowR += p * 0.14 * cursorWeight;
+            tSmile += p * 0.16 * cursorWeight;
+          }
         }
 
         // Layer live webcam watching & playful mimicry cleanly on top of any state
@@ -1396,6 +1443,7 @@
           // Playful copycat mode: when mirroring your side-tilt or sway, add a cheeky smirk & brow
           if (vision.mimicBoost > 0.15) {
             const side = vision.lookX >= 0 ? 1 : -1;
+            tZ += 0.16 * vision.mimicBoost;
             tSmirk += side * 0.72 * vision.mimicBoost;
             if (side > 0) {
               tBrowR += 0.68 * vision.mimicBoost;
@@ -1406,10 +1454,10 @@
             }
           }
 
-          // Leaning in closer: Bust physically leans/zooms right back in with cheeky inspection!
+          // Leaning in closer: Bust physically leans forward out of the frame with cheeky inspection!
           if (vision.lean > 0.10) {
-            tScale += vision.lean * 0.105;
-            tDy -= vision.lean * 0.010;
+            tZ += vision.lean * 0.72;
+            tDy -= vision.lean * 0.008;
             tBrowL += vision.lean * 0.78;
             tBrowR += vision.lean * 0.30;
             tSmirk += vision.lean * 0.65;
@@ -1419,7 +1467,7 @@
           if (vision.nodPulse > 0.02) {
             const nodWave = Math.sin(animTime * 13.0) * 0.028 * vision.nodPulse;
             tDy += nodWave;
-            tScale += 0.03 * vision.nodPulse;
+            tZ += 0.22 * vision.nodPulse;
             tSmile += 0.85 * vision.nodPulse;
             tBrowL += 0.42 * vision.nodPulse;
             tBrowR += 0.42 * vision.nodPulse;
@@ -1436,6 +1484,7 @@
 
           // Happy playful greeting on wave: swaying head, broad smile, and a cheeky wink!
           if (vision.wavePulse > 0.02) {
+            tZ += 0.24 * vision.wavePulse;
             tBrowL += 0.82 * vision.wavePulse;
             tBrowR += 0.40 * vision.wavePulse;
             tSmile += 1.0 * vision.wavePulse;
@@ -1451,8 +1500,8 @@
             const p = vision.startlePulse;
             if (p > 0.42) {
               const s = (p - 0.42) / 0.58;
-              tScale -= 0.065 * s;
-              tDy -= 0.022 * s;
+              tZ -= 0.62 * s;
+              tDy -= 0.020 * s;
               tBrowL += 1.05 * s;
               tBrowR += 1.05 * s;
               if (headMode !== "talking") {
@@ -1472,6 +1521,7 @@
             const arc = Math.sin(p * Math.PI); // smooth 0 -> 1 -> 0 envelope
             if (vision.teaseType === "wink") {
               tWinkR = Math.max(tWinkR, Math.min(1, arc * 1.25));
+              tZ += 0.16 * arc;
               tSmirk += 0.90 * arc;
               tBrowL += 0.55 * arc;
               tTilt += 0.052 * arc;
@@ -1485,7 +1535,7 @@
                 tBrowL -= 0.16 * arc;
               }
               tSmirk += vision.teaseSide * 0.78 * arc;
-              tScale += 0.055 * arc;
+              tZ += 0.34 * arc;
               tTilt -= vision.teaseSide * 0.048 * arc;
             } else if (vision.teaseType === "glance") {
               // Sly look away, then snap eyes straight back onto the viewer!
@@ -1496,6 +1546,7 @@
                 tTilt += vision.teaseSide * 0.032 * away;
               } else {
                 const snap = Math.sin((p / 0.46) * Math.PI);
+                tZ += 0.18 * snap;
                 tSmirk += 0.85 * snap;
                 tBrowL += 0.48 * snap;
                 tBrowR += 0.48 * snap;
@@ -1510,8 +1561,11 @@
           }
         }
 
+        // Clamp unified Z-depth and derive physical perspective scale & subtle vertical perspective shift
+        const clampedZ = Math.max(-1, Math.min(1, tZ));
         const fast = Math.min(1, dt * 18);
         const smooth = Math.min(1, dt * 7.2);
+        const zSmooth = Math.min(1, dt * 4.4);
         rig.jawOpen += (tJaw - rig.jawOpen) * fast;
         rig.mouthWide += (tWide - rig.mouthWide) * fast;
         rig.smile += (Math.max(0, Math.min(1, tSmile)) - rig.smile) * smooth;
@@ -1519,9 +1573,10 @@
         rig.browLeft += (Math.max(-0.3, Math.min(1.2, tBrowL)) - rig.browLeft) * smooth;
         rig.browRight += (Math.max(-0.3, Math.min(1.2, tBrowR)) - rig.browRight) * smooth;
         rig.winkRight += (Math.max(0, Math.min(1, tWinkR)) - rig.winkRight) * fast;
-        rig.headScale += (Math.max(0.92, Math.min(1.13, tScale)) - rig.headScale) * smooth;
+        rig.headZ += (clampedZ - rig.headZ) * zSmooth;
+        rig.headScale = 1.0 + rig.headZ * 0.175;
         rig.headDx += (tDx - rig.headDx) * smooth;
-        rig.headDy += (tDy - rig.headDy) * smooth;
+        rig.headDy += ((tDy + rig.headZ * 0.011) - rig.headDy) * smooth;
         rig.headTilt += (tTilt - rig.headTilt) * smooth;
         rig.gazeX += (tGazeX - rig.gazeX) * smooth;
         rig.gazeY += (tGazeY - rig.gazeY) * smooth;
@@ -2981,17 +3036,33 @@
         showPortrait(portraits.length - 1);
       }
 
-      // Pointer stir, tap-to-interrupt while speaking, & mobile horizontal swipe between studies
+      // Pointer stir, cursor gaze/head tracking, wheel Z-depth, tap-to-interrupt & mobile swipe
+      function updatePointerFromEvent(e) {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const lx = e.clientX - rect.left;
+        const ly = e.clientY - rect.top;
+        pointer.x = lx / cellW;
+        pointer.y = ly / cellH;
+
+        const nx = Math.max(-1, Math.min(1, ((lx / rect.width) - 0.5) * 2));
+        const ny = Math.max(-1, Math.min(1, ((ly / rect.height) - 0.5) * 2));
+        pointer.nx = nx;
+        pointer.ny = ny;
+        // Proximity 1 near face center, tapering smoothly to 0 toward outer edges
+        const dist = Math.hypot(nx * 0.9, (ny + 0.04) * 1.15);
+        pointer.prox = Math.max(0, Math.min(1, 1 - dist / 0.95));
+        pointer.active = true;
+      }
+
       let swipeStart = null;
       canvas.addEventListener("pointerdown", (e) => {
         swipeStart = { x: e.clientX, y: e.clientY, t: Date.now() };
+        updatePointerFromEvent(e);
       });
 
-      canvas.addEventListener("pointermove", (e) => {
-        const rect = canvas.getBoundingClientRect();
-        pointer.x = (e.clientX - rect.left) / cellW;
-        pointer.y = (e.clientY - rect.top) / cellH;
-        pointer.active = true;
+      window.addEventListener("pointermove", (e) => {
+        updatePointerFromEvent(e);
       });
 
       canvas.addEventListener("pointerup", (e) => {
@@ -3010,12 +3081,28 @@
           }
         }
         swipeStart = null;
-        if (e.pointerType !== "mouse") pointer.active = false;
+        if (e.pointerType !== "mouse") {
+          pointer.active = false;
+          pointer.prox = 0;
+        }
       });
 
-      canvas.addEventListener("pointerleave", () => {
+      document.addEventListener("mouseleave", () => {
         pointer.active = false;
+        pointer.prox = 0;
       });
+      window.addEventListener("blur", () => {
+        pointer.active = false;
+        pointer.prox = 0;
+      });
+
+      // Scroll wheel / trackpad gently moves the head forward toward the frame or back into the void
+      stage.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const delta = Math.max(-120, Math.min(120, e.deltaY));
+        pointer.wheelZ = Math.max(-0.82, Math.min(0.82, pointer.wheelZ - delta * 0.0028));
+        pointer.wheelLastAt = Date.now();
+      }, { passive: false });
 
       prevBtn.addEventListener("click", () => showPortrait(activeIndex - 1));
       nextBtn.addEventListener("click", () => showPortrait(activeIndex + 1));
