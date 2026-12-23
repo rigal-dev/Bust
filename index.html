@@ -640,10 +640,7 @@
         height: 100%;
       }
       .talk-form {
-        width: 100%;
-      }
-      .talk-input {
-        font-size: 12px;
+        display: none;
       }
       .subtitle {
         padding: 5px 4px;
@@ -1175,15 +1172,27 @@
         voiceBtn.classList.toggle("is-active", voiceEnabled);
       }
 
+      const mobileMedia = window.matchMedia("(max-width: 640px)");
+      function isMobileSpeechOnly() {
+        return mobileMedia.matches;
+      }
+
       function syncBottomDock() {
+        const mobileSpeechOnly = isMobileSpeechOnly();
         const isSpeakingOrThinking = headMode === "talking" || headMode === "thinking";
         const hasSubtitle = subtitleEl.classList.contains("is-visible");
-        const hideInput = isSpeakingOrThinking || hasSubtitle;
+        const hideInput = mobileSpeechOnly || isSpeakingOrThinking || hasSubtitle;
         talkForm.classList.toggle("is-hidden", hideInput);
-        talkInput.disabled = isSpeakingOrThinking;
-        if (isSpeakingOrThinking && document.activeElement === talkInput) {
+        talkInput.disabled = mobileSpeechOnly || isSpeakingOrThinking;
+        if ((mobileSpeechOnly || isSpeakingOrThinking) && document.activeElement === talkInput) {
           talkInput.blur();
         }
+      }
+
+      if (mobileMedia.addEventListener) {
+        mobileMedia.addEventListener("change", syncBottomDock);
+      } else if (mobileMedia.addListener) {
+        mobileMedia.addListener(syncBottomDock);
       }
 
       function syncLiveBar() {
@@ -3824,13 +3833,18 @@
           }
         };
 
-        liveBtn.addEventListener("click", () => {
-          if (liveMode) stopLiveMode();
-          else startLiveMode();
-        });
       }
 
-      // Clicking the live "You: …" subtitle sends immediately; clicking finished output returns to input
+      if (SpeechRecognition || isMobileSpeechOnly()) {
+        liveBtn.hidden = false;
+      }
+
+      liveBtn.addEventListener("click", () => {
+        if (liveMode) stopLiveMode();
+        else startLiveMode();
+      });
+
+      // Clicking the live "You: …" subtitle sends immediately; clicking finished output returns to input on desktop
       subtitleEl.addEventListener("click", () => {
         if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
           commitLiveTranscript();
@@ -3839,7 +3853,7 @@
         const sel = window.getSelection && window.getSelection().toString();
         if (!sel && headMode !== "talking" && headMode !== "thinking") {
           showSubtitle("", false, 0);
-          talkInput.focus();
+          if (!isMobileSpeechOnly()) talkInput.focus();
         }
       });
 
@@ -3866,7 +3880,7 @@
         closeKeyModal();
         if (getApiKey()) {
           showSubtitle("Gemini key saved — say hello.", true, 2600);
-          talkInput.focus();
+          if (!isMobileSpeechOnly()) talkInput.focus();
         }
       });
 
@@ -3919,6 +3933,7 @@
 
       talkForm.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (isMobileSpeechOnly()) return;
         const text = talkInput.value.trim();
         if (!text) return;
         talkInput.value = "";
