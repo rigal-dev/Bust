@@ -56,33 +56,34 @@
       height: 100%;
     }
 
-    /* Subtle serif subtitle floating cleanly near bottom of the artwork plate */
+    /* Subtle serif output text anchored cleanly at the top of the frame below the live bar */
     .subtitle-wrap {
       position: fixed;
-      left: max(calc(var(--frame) + 18px), env(safe-area-inset-left));
-      right: max(calc(var(--frame) + 18px), env(safe-area-inset-right));
-      bottom: max(calc(var(--frame) + 18px), calc(env(safe-area-inset-bottom) + 18px));
+      top: max(var(--frame), env(safe-area-inset-top));
+      left: max(calc(var(--frame) + 12px), env(safe-area-inset-left));
+      right: max(calc(var(--frame) + 12px), env(safe-area-inset-right));
       display: flex;
       justify-content: center;
       pointer-events: none;
-      z-index: 12;
+      z-index: 14;
     }
 
     .subtitle {
-      max-width: min(56ch, 100%);
-      padding: 8px 15px;
+      max-width: min(54ch, calc(100% - 220px));
+      padding: 7px 16px 8px;
       background: var(--paper-soft);
       border: 1px solid rgba(21, 18, 15, 0.14);
+      border-top: none;
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       font-family: var(--serif);
-      font-size: clamp(0.88rem, 1.5vw, 1.02rem);
-      line-height: 1.5;
+      font-size: clamp(0.86rem, 1.45vw, 1rem);
+      line-height: 1.46;
       color: var(--ink);
       text-align: center;
       opacity: 0;
-      transform: translateY(6px);
-      transition: opacity 0.28s ease, transform 0.28s ease;
+      transform: translateY(-5px);
+      transition: opacity 0.24s ease, transform 0.24s ease;
       pointer-events: auto;
       user-select: text;
       -webkit-user-select: text;
@@ -95,11 +96,11 @@
 
     .subtitle.is-status {
       font-family: var(--mono);
-      font-size: 10.5px;
+      font-size: 10px;
       letter-spacing: 0.07em;
       text-transform: uppercase;
       color: var(--accent);
-      padding: 6px 12px;
+      padding: 5px 12px 6px;
     }
 
     .subtitle.is-user {
@@ -612,6 +613,10 @@
       }
       .talk-input {
         font-size: 12px;
+      }
+      .subtitle {
+        max-width: 100%;
+        padding: 6px 12px 7px;
       }
     }
 
@@ -2849,8 +2854,8 @@
         syncLiveBar();
         if (options.statusLabel) {
           showSubtitle(options.statusLabel, true, 0);
-        } else if (!liveMode) {
-          showSubtitle(vision.active ? "Looking & thinking…" : "Thinking…", true, 0);
+        } else {
+          showSubtitle("", false, 0);
         }
 
         const frameB64 = vision.active ? captureCameraFrameBase64() : null;
