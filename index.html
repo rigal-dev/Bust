@@ -73,67 +73,8 @@
         );
     }
 
-    /* Subtle serif output text anchored cleanly at the top of the frame below the live bar */
-    .subtitle-wrap {
-      position: fixed;
-      top: max(var(--frame), env(safe-area-inset-top));
-      left: max(calc(var(--frame) + 12px), env(safe-area-inset-left));
-      right: max(calc(var(--frame) + 12px), env(safe-area-inset-right));
-      display: flex;
-      justify-content: center;
-      pointer-events: none;
-      z-index: 14;
-    }
-
-    .subtitle {
-      max-width: min(54ch, calc(100% - 220px));
-      padding: 7px 16px 8px;
-      background: var(--paper-soft);
-      border: 1px solid rgba(21, 18, 15, 0.14);
-      border-top: none;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      font-family: var(--serif);
-      font-size: clamp(0.86rem, 1.45vw, 1rem);
-      line-height: 1.46;
-      color: var(--ink);
-      text-align: center;
-      opacity: 0;
-      transform: translateY(-5px);
-      transition: opacity 0.24s ease, transform 0.24s ease;
-      pointer-events: auto;
-      user-select: text;
-      -webkit-user-select: text;
-    }
-
-    .subtitle.is-visible {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    .subtitle.is-status {
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: 0.07em;
-      text-transform: uppercase;
-      color: var(--accent);
-      padding: 5px 12px 6px;
-    }
-
-    .subtitle.is-user {
-      font-style: italic;
-      color: var(--ink-2);
-      border-color: rgba(185, 68, 38, 0.34);
-      cursor: pointer;
-    }
-
-    .subtitle.is-user:hover {
-      border-color: var(--accent);
-      color: var(--ink);
-    }
-
-    /* Whisper-quiet live state bar centered inside the top 36px archival frame */
-    .live-bar {
+    /* Top 36px archival frame bar: Live toggle + whisper-quiet status & VU meter */
+    .top-frame {
       position: fixed;
       top: 0;
       left: max(var(--frame), env(safe-area-inset-left));
@@ -143,20 +84,30 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 9px;
+      gap: 12px;
       z-index: 16;
       font-family: var(--mono);
       font-size: 10px;
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--ink-2);
-      opacity: 0;
+    }
+
+    .live-bar {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       pointer-events: none;
-      transition: opacity 0.22s ease;
     }
 
     .live-bar.is-visible {
-      opacity: 1;
+      display: inline-flex;
+    }
+
+    .live-btn:not([hidden]) + .live-bar.is-visible {
+      padding-left: 12px;
+      border-left: 1px solid var(--rule);
     }
 
     .live-state {
@@ -195,7 +146,7 @@
       opacity: 0.8;
     }
 
-    /* Bottom 36px frame bar: title/counter left, talk input center, controls right */
+    /* Bottom 36px frame bar: title/counter left, input / grounded output center, controls right */
     .hud {
       position: fixed;
       left: max(var(--frame), env(safe-area-inset-left));
@@ -247,17 +198,18 @@
     }
 
     .talk-wrap {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 12px;
-      width: min(460px, 100%);
+      width: min(620px, 100%);
+      height: 100%;
       margin: 0 auto;
       min-width: 0;
     }
 
     .live-btn {
-      padding: 3px 8px;
+      padding: 3px 9px;
       border: 1px solid var(--rule-strong);
       color: var(--ink);
       white-space: nowrap;
@@ -282,15 +234,72 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      flex: 1;
+      width: min(420px, 100%);
       min-width: 0;
       border-bottom: 1px solid var(--rule);
       padding-bottom: 2px;
-      transition: border-color 0.2s ease;
+      transition: border-color 0.2s ease, opacity 0.18s ease;
+    }
+
+    .talk-form.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+      visibility: hidden;
     }
 
     .talk-form:focus-within {
       border-bottom-color: var(--accent);
+    }
+
+    /* Grounded output & thinking text seated cleanly in the bottom frame slot (no floating box) */
+    .subtitle {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      min-height: 100%;
+      padding: 5px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--paper);
+      font-family: var(--serif);
+      font-size: clamp(0.86rem, 1.25vw, 0.98rem);
+      line-height: 1.32;
+      letter-spacing: 0;
+      text-transform: none;
+      color: var(--ink);
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.2s ease;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .subtitle.is-visible {
+      opacity: 1;
+      pointer-events: auto;
+      visibility: visible;
+    }
+
+    .subtitle.is-status {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    .subtitle.is-user {
+      font-style: italic;
+      color: var(--ink-2);
+      cursor: pointer;
+    }
+
+    .subtitle.is-user:hover {
+      color: var(--accent);
     }
 
     .talk-input {
@@ -632,8 +641,14 @@
         font-size: 12px;
       }
       .subtitle {
-        max-width: 100%;
-        padding: 6px 12px 7px;
+        position: fixed;
+        left: max(var(--frame), env(safe-area-inset-left));
+        right: max(var(--frame), env(safe-area-inset-right));
+        bottom: 0;
+        min-height: max(var(--frame), env(safe-area-inset-bottom));
+        padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+        z-index: 17;
+        font-size: 0.88rem;
       }
     }
 
@@ -645,27 +660,28 @@
   </style>
 </head>
 <body>
-  <header id="live-bar" class="live-bar" aria-live="polite">
-    <span id="live-bar-dot" class="dot"></span>
-    <span id="live-state" class="live-state">Listening</span>
-    <span class="vu-bars" aria-hidden="true">
-      <span class="vu-bar"></span>
-      <span class="vu-bar"></span>
-      <span class="vu-bar"></span>
-      <span class="vu-bar"></span>
-      <span class="vu-bar"></span>
-    </span>
-    <span id="live-hint" class="live-hint hide-sm"></span>
+  <header class="top-frame">
+    <button id="live-btn" class="hud-btn live-btn" type="button" title="Start hands-free live voice conversation" aria-label="Live voice conversation" hidden>
+      <span id="live-dot" class="dot is-ok"></span><span id="live-btn-label">Live</span>
+    </button>
+    <div id="live-bar" class="live-bar" aria-live="polite">
+      <span id="live-bar-dot" class="dot"></span>
+      <span id="live-state" class="live-state">Listening</span>
+      <span class="vu-bars" aria-hidden="true">
+        <span class="vu-bar"></span>
+        <span class="vu-bar"></span>
+        <span class="vu-bar"></span>
+        <span class="vu-bar"></span>
+        <span class="vu-bar"></span>
+      </span>
+      <span id="live-hint" class="live-hint hide-sm"></span>
+    </div>
   </header>
 
   <main id="stage" aria-label="Framed full-viewport living ASCII portrait">
     <canvas id="bust-canvas"></canvas>
     <div id="depth-veil" class="depth-veil" aria-hidden="true"></div>
   </main>
-
-  <div class="subtitle-wrap" aria-live="polite">
-    <div id="subtitle" class="subtitle"></div>
-  </div>
 
   <div id="cam-pip" class="cam-pip" title="Click for Bust to react to your current expression or posture">
     <div class="cam-frame">
@@ -687,13 +703,11 @@
     </div>
 
     <div class="talk-wrap">
-      <button id="live-btn" class="hud-btn live-btn" type="button" title="Start hands-free live voice conversation" aria-label="Live voice conversation" hidden>
-        <span id="live-dot" class="dot is-ok"></span><span id="live-btn-label">Live</span>
-      </button>
       <form id="talk-form" class="talk-form" autocomplete="off">
         <input id="talk-input" class="talk-input" type="text" placeholder="Talk to the head…" aria-label="Message the portrait">
         <button id="send-btn" class="hud-btn" type="submit" aria-label="Send message">↵</button>
       </form>
+      <div id="subtitle" class="subtitle" aria-live="polite"></div>
     </div>
 
     <div class="hud-group">
@@ -1117,8 +1131,19 @@
         voiceBtn.classList.toggle("is-active", voiceEnabled);
       }
 
+      function syncBottomDock() {
+        const isSpeakingOrThinking = headMode === "talking" || headMode === "thinking";
+        const hasSubtitle = subtitleEl.classList.contains("is-visible");
+        const hideInput = isSpeakingOrThinking || hasSubtitle;
+        talkForm.classList.toggle("is-hidden", hideInput);
+        talkInput.disabled = isSpeakingOrThinking;
+        if (isSpeakingOrThinking && document.activeElement === talkInput) {
+          talkInput.blur();
+        }
+      }
+
       function syncLiveBar() {
-        const showBar = liveMode || vision.active || headMode === "thinking" || headMode === "talking";
+        const showBar = liveMode || vision.active || headMode === "talking";
         const isPlayfulWatching = vision.active && !liveMode && headMode === "idle";
         const hasPlayfulCue = isPlayfulWatching && Date.now() < vision.cueUntil && Boolean(vision.cueLabel);
 
@@ -1154,6 +1179,8 @@
         liveBtn.title = liveMode
           ? "End hands-free live voice conversation"
           : "Start hands-free live voice conversation";
+
+        syncBottomDock();
       }
 
       function sampleMicLevel() {
@@ -1223,6 +1250,7 @@
         if (!text) {
           subtitleEl.classList.remove("is-visible", "is-status", "is-user");
           subtitleEl.removeAttribute("title");
+          syncBottomDock();
           return;
         }
         const isUser = mode === "user";
@@ -1236,10 +1264,12 @@
           subtitleEl.removeAttribute("title");
         }
         subtitleEl.classList.add("is-visible");
+        syncBottomDock();
         if (autoHideMs) {
           subtitleHideTimer = setTimeout(() => {
-            if (headMode === "idle" && !pendingTranscript) {
+            if ((headMode === "idle" || (liveMode && headMode === "listening")) && !pendingTranscript) {
               subtitleEl.classList.remove("is-visible");
+              syncBottomDock();
             }
           }, autoHideMs);
         }
@@ -2769,7 +2799,7 @@
         syncLiveBar();
 
         if (liveMode) {
-          if (finalText) showSubtitle(finalText, false, 0);
+          if (finalText) showSubtitle(finalText, false, 6000);
           clearTimeout(rearmListenTimer);
           rearmListenTimer = setTimeout(() => {
             if (liveMode && headMode === "idle") {
@@ -2777,7 +2807,7 @@
             }
           }, 280);
         } else if (finalText) {
-          showSubtitle(finalText, false, 5200);
+          showSubtitle(finalText, false, 4600);
         }
       }
 
@@ -3502,11 +3532,7 @@
 
         headMode = "thinking";
         syncLiveBar();
-        if (options.statusLabel) {
-          showSubtitle(options.statusLabel, true, 0);
-        } else {
-          showSubtitle("", false, 0);
-        }
+        showSubtitle(options.statusLabel || "Thinking…", true, 0);
 
         const frameB64 = vision.active ? captureCameraFrameBase64() : null;
         const historyBase = conversation.slice(-10);
@@ -3895,10 +3921,16 @@
         });
       }
 
-      // Clicking the live "You: …" subtitle sends immediately without waiting for the pause timer
+      // Clicking the live "You: …" subtitle sends immediately; clicking finished output returns to input
       subtitleEl.addEventListener("click", () => {
         if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
           commitLiveTranscript();
+          return;
+        }
+        const sel = window.getSelection && window.getSelection().toString();
+        if (!sel && headMode !== "talking" && headMode !== "thinking") {
+          showSubtitle("", false, 0);
+          talkInput.focus();
         }
       });
 
@@ -4204,6 +4236,10 @@
         if (e.key === " " && (headMode === "talking" || headMode === "thinking")) {
           e.preventDefault();
           interruptBust();
+          return;
+        }
+        if (e.key === "Escape" && headMode !== "talking" && headMode !== "thinking" && subtitleEl.classList.contains("is-visible")) {
+          showSubtitle("", false, 0);
           return;
         }
         if (e.key === "Enter" && liveMode && headMode === "listening" && pendingTranscript.trim()) {
