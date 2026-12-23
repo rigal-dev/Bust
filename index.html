@@ -516,35 +516,6 @@
       border-color: var(--accent);
     }
 
-    /* Subtle drop overlay inside the framed plate when dragging an image in */
-    .drop-veil {
-      position: fixed;
-      top: max(var(--frame), env(safe-area-inset-top));
-      right: max(var(--frame), env(safe-area-inset-right));
-      bottom: max(var(--frame), env(safe-area-inset-bottom));
-      left: max(var(--frame), env(safe-area-inset-left));
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: rgba(233, 223, 206, 0.88);
-      border: 1px dashed rgba(185, 68, 38, 0.65);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      font-family: var(--mono);
-      font-size: 11px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--accent);
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.18s ease;
-      z-index: 25;
-    }
-
-    .drop-veil.is-open {
-      opacity: 1;
-    }
-
     /* Discreet corner webcam monitor shown only while Cam is active */
     .cam-pip {
       position: fixed;
@@ -607,10 +578,6 @@
     @keyframes livePulse {
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.45; transform: scale(0.85); }
-    }
-
-    #file-input {
-      display: none;
     }
 
     @media (max-width: 640px) {
@@ -702,8 +669,6 @@
       <button id="key-btn" class="hud-btn" type="button" title="Gemini API key">
         <span id="key-dot" class="dot"></span>Key
       </button>
-      <span class="sep">·</span>
-      <button id="add-btn" class="hud-btn" type="button" title="Drop or select an image to add to this session">+</button>
     </div>
   </footer>
 
@@ -743,9 +708,6 @@
     </div>
   </aside>
 
-  <div id="drop-veil" class="drop-veil" aria-hidden="true">Drop portrait image</div>
-  <input id="file-input" type="file" accept="image/*" multiple>
-
   <script src="portraits.js"></script>
   <script src="hands.js"></script>
   <script>
@@ -763,9 +725,6 @@
       const navControls = document.getElementById("nav-controls");
       const prevBtn = document.getElementById("prev-btn");
       const nextBtn = document.getElementById("next-btn");
-      const addBtn = document.getElementById("add-btn");
-      const fileInput = document.getElementById("file-input");
-      const dropVeil = document.getElementById("drop-veil");
 
       const talkForm = document.getElementById("talk-form");
       const talkInput = document.getElementById("talk-input");
@@ -3762,101 +3721,6 @@
         rebuildGrid();
       }
 
-      // Client-side image-to-ASCII quantizer (matches scripts/add_portrait.py at 168 cols)
-      function ingestImageFile(file) {
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onerror = reject;
-          reader.onload = () => {
-            const img = new Image();
-            img.onerror = reject;
-            img.onload = () => {
-              const pCols = 168;
-              const aspect = img.naturalHeight / img.naturalWidth;
-              const pRows = Math.max(32, Math.round((pCols / CELL_ASPECT) * aspect));
-
-              const off = document.createElement("canvas");
-              off.width = pCols;
-              off.height = pRows;
-              const octx = off.getContext("2d", { willReadFrequently: true });
-              octx.drawImage(img, 0, 0, pCols, pRows);
-              const px = octx.getImageData(0, 0, pCols, pRows).data;
-
-              const border = [];
-              for (let x = 0; x < pCols; x++) {
-                const idx = x * 4;
-                border.push(0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2]);
-              }
-              border.sort((a, b) => a - b);
-              const darkBg = border[Math.floor(border.length / 2)] < 48;
-
-              const hex = "0123456789ab";
-              const data = [];
-              for (let y = 0; y < pRows; y++) {
-                const ny = y / Math.max(1, pRows - 1);
-                let rowStr = "";
-                for (let x = 0; x < pCols; x++) {
-                  const nx = x / Math.max(1, pCols - 1);
-                  const idx = (y * pCols + x) * 4;
-                  let lum = 0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2];
-
-                  let fade = 0;
-                  if (ny > 0.84) fade = Math.max(fade, Math.pow((ny - 0.84) / 0.16, 2));
-                  if (nx < 0.07) fade = Math.max(fade, Math.pow((0.07 - nx) / 0.07, 2));
-                  else if (nx > 0.93) fade = Math.max(fade, Math.pow((nx - 0.93) / 0.07, 2));
-                  if (ny < 0.06) fade = Math.max(fade, Math.pow((0.06 - ny) / 0.06, 2));
-
-                  if (darkBg) {
-                    lum = lum * (1 - fade);
-                  } else {
-                    const ell = Math.hypot((nx - 0.5) / 0.44, (ny - 0.48) / 0.46);
-                    if (ell > 0.86) {
-                      const t = Math.min(1, (ell - 0.86) / 0.22);
-                      lum = lum * (1 - t * t);
-                    }
-                  }
-
-                  const dark = (255 - lum) / 255;
-                  let lvl;
-                  if (dark < 0.12) {
-                    lvl = 0;
-                  } else {
-                    const t = Math.pow((dark - 0.12) / 0.88, 0.94);
-                    lvl = Math.max(1, Math.min(11, Math.round(1 + t * 10)));
-                  }
-                  rowStr += hex[lvl];
-                }
-                data.push(rowStr);
-              }
-
-              resolve({
-                id: "custom-" + Date.now(),
-                title: file.name.replace(/\.[^.]+$/, ""),
-                cols: pCols,
-                rows: pRows,
-                aspect: Number(aspect.toFixed(4)),
-                ambient: 11,
-                data
-              });
-            };
-            img.src = reader.result;
-          };
-          reader.readAsDataURL(file);
-        });
-      }
-
-      async function handleFiles(fileList) {
-        const files = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
-        if (!files.length) return;
-        for (const f of files) {
-          try {
-            const p = await ingestImageFile(f);
-            portraits.push(p);
-          } catch (_) {}
-        }
-        showPortrait(portraits.length - 1);
-      }
-
       // Pointer stir, cursor gaze/head tracking, wheel Z-depth, cursor-wiggle wave & mobile swipe
       let wigglePrevNx = 0;
       let wiggleDir = 0;
@@ -3956,11 +3820,6 @@
 
       prevBtn.addEventListener("click", () => showPortrait(activeIndex - 1));
       nextBtn.addEventListener("click", () => showPortrait(activeIndex + 1));
-      addBtn.addEventListener("click", () => fileInput.click());
-      fileInput.addEventListener("change", () => {
-        handleFiles(fileInput.files);
-        fileInput.value = "";
-      });
 
       window.addEventListener("keydown", (e) => {
         if (document.activeElement === talkInput || document.activeElement === keyInput) return;
@@ -3985,29 +3844,6 @@
         } else if (e.key === "ArrowLeft") {
           e.preventDefault();
           showPortrait(activeIndex - 1);
-        }
-      });
-
-      // Drag-and-drop image support
-      let dragDepth = 0;
-      window.addEventListener("dragenter", (e) => {
-        e.preventDefault();
-        dragDepth++;
-        dropVeil.classList.add("is-open");
-      });
-      window.addEventListener("dragover", (e) => {
-        e.preventDefault();
-      });
-      window.addEventListener("dragleave", () => {
-        dragDepth = Math.max(0, dragDepth - 1);
-        if (dragDepth === 0) dropVeil.classList.remove("is-open");
-      });
-      window.addEventListener("drop", (e) => {
-        e.preventDefault();
-        dragDepth = 0;
-        dropVeil.classList.remove("is-open");
-        if (e.dataTransfer && e.dataTransfer.files) {
-          handleFiles(e.dataTransfer.files);
         }
       });
 
