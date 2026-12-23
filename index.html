@@ -1012,6 +1012,8 @@
           aspect: src.aspect || 1.6,
           naturalSide: src.naturalSide === -1 ? -1 : 1,
           baseWristRad: typeof src.baseWristRad === "number" ? src.baseWristRad : 0,
+          wristCx: typeof src.wristCx === "number" ? src.wristCx : 0.40,
+          cuffY: typeof src.cuffY === "number" ? src.cuffY : 0.80,
           ambient: src.ambient || 11,
           buf
         };
@@ -1020,13 +1022,13 @@
       }
 
       // Anatomically anchored poses: wrist & invisible elbow coordinates relative to Bust's head box
-      // so every hand emerges naturally along a forearm arc connected to the invisible shoulders & torso
+      // so every hand hinges naturally at the elbow with 3D plane foreshortening as it rises & lowers
       const HAND_POSES = {
-        wave:  { wristX: 0.80, wristY: 0.98, elbowX: 0.70, elbowY: 1.54, scaleMul: 0.80, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
-        peace: { wristX: 0.68, wristY: 1.04, elbowX: 0.74, elbowY: 1.56, scaleMul: 0.79, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
-        point: { wristX: 0.64, wristY: 1.06, elbowX: 0.78, elbowY: 1.58, scaleMul: 0.79, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
-        chin:  { wristX: 0.42, wristY: 1.08, elbowX: 0.74, elbowY: 1.58, scaleMul: 0.78, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
-        open:  { wristX: 0.60, wristY: 1.15, elbowX: 0.76, elbowY: 1.62, scaleMul: 0.79, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
+        wave:  { wristX: 0.72, wristY: 0.96, elbowX: 0.70, elbowY: 1.54, scaleMul: 0.80, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
+        peace: { wristX: 0.68, wristY: 1.02, elbowX: 0.74, elbowY: 1.56, scaleMul: 0.79, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
+        point: { wristX: 0.64, wristY: 1.04, elbowX: 0.78, elbowY: 1.58, scaleMul: 0.79, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
+        chin:  { wristX: 0.54, wristY: 1.05, elbowX: 0.74, elbowY: 1.58, scaleMul: 0.78, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
+        open:  { wristX: 0.58, wristY: 1.12, elbowX: 0.76, elbowY: 1.62, scaleMul: 0.79, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
       };
 
       function createHandState(side) {
@@ -2008,8 +2010,25 @@
         const pCenterX = (pBox.ox + pBox.w * 0.5) * cellW;
         const pTopY = pBox.oy * cellH;
 
-        // Real adult human hand-to-face proportion (~78–80% of portrait height including fading wrist)
-        const handH = Math.max(114, pHeightPx * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16));
+        // Smoothstep hinge progress: 0 = lowered off bottom edge, 1 = raised into gesture
+        const ease = h.appear * h.appear * (3 - 2 * h.appear);
+        const lowFrac = 1 - ease;
+
+        // 3D elbow-hinge kinematics:
+        // Forearm swings forward toward the camera on a circular arc mid-lift (zArc),
+        // unfolding from a pitched-forward, slightly pronated plane into upright palm-forward!
+        const zArc = Math.sin(ease * Math.PI) * 0.24 + lowFrac * 0.05;
+        const livePitch = Math.sin(animTime * 1.45 + h.wagPhase) * 0.055;
+        const pitchRad = lowFrac * 0.74 + livePitch;
+        const yawRad = (lowFrac * 0.46 + Math.sin(animTime * 1.85 + h.wagPhase) * 0.04) * h.side;
+
+        const pitchCos = Math.max(0.58, Math.cos(pitchRad));
+        const yawCos = Math.max(0.72, Math.cos(yawRad));
+        const perspY = Math.sin(pitchRad) * 0.34;
+        const perspX = Math.sin(yawRad) * 0.24;
+
+        // Real adult human hand-to-face proportion with 3D elbow-arc perspective scaling
+        const handH = Math.max(114, pHeightPx * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16) * (1 + zArc * 0.22));
         const handW = handH / parsedHand.aspect;
 
         // Subtle extra foreground parallax on mobile tilt so hands float cleanly ahead of the face
@@ -2033,28 +2052,34 @@
         const restWristX = destWristX + (elbowX - destWristX) * 0.42;
         const restWristY = Math.max(destWristY + handH * 0.92, sh + handH * 0.94);
 
-        // Smoothstep arm travel between off-frame rest (0) and raised gesture (1) — zero opacity fade!
-        const ease = h.appear * h.appear * (3 - 2 * h.appear);
-        const pivotX = restWristX + (destWristX - restWristX) * ease;
+        // Curved outward swing along the elbow arc as the hand rises & lowers
+        const arcBowX = h.side * Math.sin(ease * Math.PI) * pWidthPx * 0.075;
+        const pivotX = restWristX + (destWristX - restWristX) * ease + arcBowX;
         const pivotY = restWristY + (destWristY - restWristY) * ease;
 
-        // Stable anatomical forearm angle computed from invisible elbow -> raised wrist destination
+        // Stable anatomical forearm angle + subtle wrist hinge roll as the arm unfolds
         const armAngle = Math.atan2(destWristX - elbowX, Math.max(18, elbowY - destWristY));
         const flipX = (h.side !== parsedHand.naturalSide);
         const photoWristAngle = flipX ? -parsedHand.baseWristRad : parsedHand.baseWristRad;
-        const totalRot = (armAngle - photoWristAngle) + h.rot;
+        const totalRot = (armAngle - photoWristAngle) + h.rot + lowFrac * 0.14 * h.side;
 
         const cosR = Math.cos(-totalRot);
         const sinR = Math.sin(-totalRot);
         const flexShift = Math.sin(animTime * spec.wagFreq + h.wagPhase - 0.65) * spec.flexAmp * h.side;
 
-        // Exact rotated bounding box around the wrist pivot (normalized 0.50, 0.86)
+        // Exact measured jumper-cuff wrist pivot in screen-side normalized coordinates
+        const wristCx = flipX ? (1 - parsedHand.wristCx) : parsedHand.wristCx;
+        const cuffY = parsedHand.cuffY;
+
+        // Exact asymmetric rotated bounding box accounting for perspective widening at fingertips
         const cosW = Math.cos(totalRot);
         const sinW = Math.sin(totalRot);
-        const halfW = handW * 0.58;
-        const topLen = handH * 0.90;
-        const botLen = handH * 0.18;
-        const cornersX = [-halfW, halfW, -halfW, halfW];
+        const perspExpand = 1.24;
+        const leftW = (wristCx + 0.08) * handW * yawCos * perspExpand;
+        const rightW = (1.08 - wristCx) * handW * yawCos * perspExpand;
+        const topLen = (cuffY + 0.06) * handH * pitchCos * perspExpand;
+        const botLen = (1.06 - cuffY) * handH * pitchCos * 1.15;
+        const cornersX = [-leftW, rightW, -leftW, rightW];
         const cornersY = [-topLen, -topLen, botLen, botLen];
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (let k = 0; k < 4; k++) {
@@ -2085,6 +2110,13 @@
           pivotY,
           invW: 1 / handW,
           invH: 1 / handH,
+          invYawCos: 1 / yawCos,
+          invPitchCos: 1 / pitchCos,
+          perspX,
+          perspY,
+          wristCx,
+          cuffY,
+          zArc,
           cosR,
           sinR,
           flipX,
@@ -2105,10 +2137,19 @@
         const dy = py - g.pivotY;
         const rx = dx * g.cosR - dy * g.sinR;
         const ry = dx * g.sinR + dy * g.cosR;
-        let nx = 0.50 + rx * g.invW;
-        const ny = 0.86 + ry * g.invH;
-        if (ny < 0.82) {
-          const above = (0.82 - ny) / 0.82;
+
+        // 3D projective perspective homography (hinged plane pitch + forearm pronation yaw)
+        const u = rx * g.invW;
+        const v = ry * g.invH;
+        const denom = 1 - g.perspY * v - g.perspX * u;
+        if (denom <= 0.35) return ambient;
+
+        const invDenom = 1 / denom;
+        let nx = g.wristCx + u * g.invYawCos * invDenom;
+        const ny = g.cuffY + v * g.invPitchCos * invDenom;
+
+        if (ny < g.cuffY - 0.04) {
+          const above = (g.cuffY - 0.04 - ny) / Math.max(0.1, g.cuffY - 0.04);
           nx += g.flexShift * above * above;
         }
         if (g.flipX) nx = 1 - nx;
@@ -2123,7 +2164,13 @@
       function sampleHandCell(h, gx, gy, ambient) {
         const rawLvl = sampleHandRaw(h, gx, gy, ambient);
         if (rawLvl >= ambient) return ambient;
-        return applyDepthTone(rawLvl, ambient);
+        // Subtle foreground highlight lift as the hand swings closer to camera along the elbow arc
+        let lvl = applyDepthTone(rawLvl, ambient);
+        const arcBoost = h.geom ? h.geom.zArc : 0;
+        if (arcBoost > 0.05 && lvl < 9) {
+          lvl = Math.max(0, Math.round(lvl - arcBoost * 1.1 * (1 - lvl / 10)));
+        }
+        return lvl;
       }
 
       function isNearHandEdge(h, gx, gy, ambient) {
