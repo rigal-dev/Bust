@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Bust</title>
+  <meta name="description" content="Bust — full-viewport living ASCII portrait studies by Richard Galt.">
+  <style>
+    :root {
+      --paper: #F5F1E9;
+      --ink: #141210;
+      --ink-muted: #6C665D;
+      --accent: #C2492B;
+      --mono: "SF Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --serif: "Iowan Old Style", "Charter", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--paper);
+      color: var(--ink);
+      font-family: var(--mono);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #bust-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Whisper-quiet museum corner chrome */
+    .hud {
+      position: fixed;
+      left: max(14px, env(safe-area-inset-left));
+      right: max(14px, env(safe-area-inset-right));
+      bottom: max(14px, env(safe-area-inset-bottom));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .chip {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 11px;
+      background: rgba(245, 241, 233, 0.88);
+      border: 1px solid rgba(20, 18, 16, 0.14);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink);
+      opacity: 0.62;
+      transition: opacity 0.22s ease, border-color 0.2s ease;
+    }
+
+    .chip:hover,
+    .chip:focus-within {
+      opacity: 1;
+      border-color: rgba(20, 18, 16, 0.28);
+    }
+
+    .brand {
+      font-family: var(--serif);
+      font-size: 13px;
+      letter-spacing: 0.01em;
+      text-transform: none;
+      color: var(--ink);
+    }
+
+    .sep {
+      color: rgba(20, 18, 16, 0.25);
+    }
+
+    .counter {
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hud-btn {
+      appearance: none;
+      border: none;
+      background: none;
+      padding: 0 2px;
+      margin: 0;
+      font: inherit;
+      letter-spacing: inherit;
+      text-transform: inherit;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: color 0.16s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .hud-btn:hover,
+    .hud-btn:focus-visible {
+      color: var(--accent);
+      outline: none;
+    }
+
+    .nav-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .nav-controls[hidden] {
+      display: none;
+    }
+
+    /* Subtle full-screen drop overlay when dragging an image in */
+    .drop-veil {
+      position: fixed;
+      inset: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(245, 241, 233, 0.86);
+      border: 1px dashed rgba(194, 73, 43, 0.65);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+      z-index: 20;
+    }
+
+    .drop-veil.is-open {
+      opacity: 1;
+    }
+
+    #file-input {
+      display: none;
+    }
+
+    @media (hover: none) {
+      .chip {
+        opacity: 0.86;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main id="stage" aria-label="Full-viewport living ASCII portrait">
+    <canvas id="bust-canvas"></canvas>
+  </main>
+
+  <div class="hud">
+    <div class="chip">
+      <span class="brand">Bust</span>
+      <span class="sep">/</span>
+      <span id="study-label" class="counter">01</span>
+      <span id="nav-controls" class="nav-controls" hidden>
+        <span class="sep">·</span>
+        <button id="prev-btn" class="hud-btn" type="button" aria-label="Previous study">←</button>
+        <button id="next-btn" class="hud-btn" type="button" aria-label="Next study">→</button>
+      </span>
+    </div>
+
+    <div class="chip">
+      <button id="add-btn" class="hud-btn" type="button" title="Drop or select an image to add to this session">+ Add image</button>
+    </div>
+  </div>
+
+  <div id="drop-veil" class="drop-veil" aria-hidden="true">Drop portrait image</div>
+  <input id="file-input" type="file" accept="image/*" multiple>
+
+  <script src="portraits.js"></script>
+  <script>
+    (function () {
+      const canvas = document.getElementById("bust-canvas");
+      const ctx = canvas.getContext("2d");
+      const studyLabel = document.getElementById("study-label");
+      const navControls = document.getElementById("nav-controls");
+      const prevBtn = document.getElementById("prev-btn");
+      const nextBtn = document.getElementById("next-btn");
+      const addBtn = document.getElementById("add-btn");
+      const fileInput = document.getElementById("file-input");
+      const dropVeil = document.getElementById("drop-veil");
+
+      const portraits = Array.isArray(window.BUST_PORTRAITS) ? window.BUST_PORTRAITS.slice() : [];
+      if (!portraits.length) return;
+
+      // 12-level depth character pools (0 = luminous paper, 11 = thickest dark ink)
+      const POOLS = [
+        [" "],
+        [".", "·", ",", "`", "'"],
+        [":", ";", ".", "-", "~"],
+        ["-", "~", ":", "=", "/"],
+        ["=", "+", "!", "i", "r"],
+        ["+", "*", "x", "v", "c"],
+        ["*", "o", "a", "k", "h"],
+        ["#", "H", "X", "K", "N"],
+        ["%", "#", "M", "W", "B"],
+        ["@", "#", "%", "&", "W"],
+        ["@", "W", "M", "#", "B"],
+        ["@", "M", "W", "#", "%"]
+      ];
+
+      // 4 progressive typographic weight tiers for deep sculptural relief
+      const TIER_FOR_LVL = [0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3];
+      const CELL_ASPECT = 1.60;
+
+      let activeIndex = 0;
+      let vw = window.innerWidth;
+      let vh = window.innerHeight;
+      let cols = 0;
+      let rows = 0;
+      let cellW = 7;
+      let cellH = 11.2;
+      let tierFonts = ["", "", "", ""];
+      let thickStrokeW = 0.35;
+
+      // Per-cell state across the full viewport
+      let cells = [];
+      let pointer = { x: -999, y: -999, active: false };
+      let phase = 0;
+      let visible = true;
+      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      function pad2(n) {
+        return String(n).padStart(2, "0");
+      }
+
+      function updateHud() {
+        const count = portraits.length;
+        studyLabel.textContent = count > 1
+          ? `${pad2(activeIndex + 1)} / ${pad2(count)}`
+          : pad2(activeIndex + 1);
+        navControls.hidden = count <= 1;
+      }
+
+      function computeLevelMap(portrait) {
+        const pCols = portrait.cols;
+        const pRows = portrait.rows;
+        const pAspect = portrait.aspect || ((pRows * CELL_ASPECT) / pCols);
+        const ambient = typeof portrait.ambient === "number" ? portrait.ambient : 11;
+
+        // Float the portrait cleanly in the center of the full viewport,
+        // preserving exact native proportions on both widescreen and mobile portrait
+        const maxPortraitH = vh * (vw < 640 ? 0.68 : 0.78);
+        const maxPortraitW = vw * (vw < 640 ? 0.86 : 0.62);
+
+        let targetH = maxPortraitH;
+        let targetW = targetH / pAspect;
+        if (targetW > maxPortraitW) {
+          targetW = maxPortraitW;
+          targetH = targetW * pAspect;
+        }
+
+        const pGridW = Math.max(16, Math.round(targetW / cellW));
+        const pGridH = Math.max(16, Math.round(targetH / cellH));
+        const ox = Math.floor((cols - pGridW) / 2);
+        const oy = Math.floor((rows - pGridH) / 2);
+
+        const levels = new Uint8Array(cols * rows);
+        const data = portrait.data;
+
+        for (let y = 0; y < rows; y++) {
+          const inY = y >= oy && y < oy + pGridH;
+          const py = inY ? Math.min(pRows - 1, Math.floor(((y - oy) / pGridH) * pRows)) : -1;
+          const srcRow = py >= 0 ? data[py] : null;
+
+          for (let x = 0; x < cols; x++) {
+            const idx = y * cols + x;
+            if (srcRow && x >= ox && x < ox + pGridW) {
+              const px = Math.min(pCols - 1, Math.floor(((x - ox) / pGridW) * pCols));
+              levels[idx] = parseInt(srcRow[px], 16) || 0;
+            } else {
+              levels[idx] = ambient;
+            }
+          }
+        }
+        return levels;
+      }
+
+      function rebuildGrid(keepMorph) {
+        vw = Math.max(240, window.innerWidth);
+        vh = Math.max(240, window.innerHeight);
+
+        // Adaptive fine character pitch: dense and crisp across phones and large monitors
+        const targetCellW = vw < 520 ? 5.2 : (vw < 1024 ? 6.2 : 7.0);
+        cols = Math.ceil(vw / targetCellW);
+        cellW = vw / cols;
+        cellH = cellW * CELL_ASPECT;
+        rows = Math.ceil(vh / cellH);
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.width = Math.round(vw * dpr);
+        canvas.height = Math.round(vh * dpr);
+        canvas.style.width = vw + "px";
+        canvas.style.height = vh + "px";
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineJoin = "round";
+
+        const basePx = Math.max(5.5, cellH * 0.94);
+        const mono = `"SF Mono", "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace`;
+        tierFonts = [
+          `300 ${(basePx * 0.90).toFixed(2)}px ${mono}`,
+          `500 ${(basePx * 0.96).toFixed(2)}px ${mono}`,
+          `700 ${(basePx * 1.03).toFixed(2)}px ${mono}`,
+          `800 ${(basePx * 1.10).toFixed(2)}px ${mono}`
+        ];
+        thickStrokeW = Math.max(0.28, basePx * 0.042);
+
+        const targetLevels = computeLevelMap(portraits[activeIndex]);
+        const total = cols * rows;
+
+        if (keepMorph && cells.length === total) {
+          for (let i = 0; i < total; i++) {
+            cells[i].targetLvl = targetLevels[i];
+          }
+        } else {
+          cells = new Array(total);
+          for (let y = 0; y < rows; y++) {
+            for (let x = 0; x < cols; x++) {
+              const i = y * cols + x;
+              const lvl = targetLevels[i];
+              const pool = POOLS[lvl];
+              cells[i] = {
+                x,
+                y,
+                lvl,
+                targetLvl: lvl,
+                idx: Math.floor(Math.random() * pool.length),
+                spark: 0,
+                jitter: (Math.random() - 0.5) * 0.08
+              };
+            }
+          }
+        }
+
+        draw();
+      }
+
+      function draw() {
+        ctx.fillStyle = "#F5F1E9";
+        ctx.fillRect(0, 0, vw, vh);
+
+        // Batch by font tier to minimize canvas font switches and stay 60fps smooth
+        for (let tier = 0; tier < 4; tier++) {
+          ctx.font = tierFonts[tier];
+          const addThickness = tier === 3;
+          if (addThickness) {
+            ctx.lineWidth = thickStrokeW;
+          }
+
+          for (let i = 0; i < cells.length; i++) {
+            const c = cells[i];
+            if (c.lvl === 0 || TIER_FOR_LVL[c.lvl] !== tier) continue;
+
+            const ch = POOLS[c.lvl][c.idx];
+            // Deeper optical contrast ramp: delicate light highlights -> rich dark thick shadows
+            const baseAlpha = 0.14 + Math.pow(c.lvl / 11, 0.86) * 0.86;
+            const alpha = Math.max(0.10, Math.min(1, baseAlpha + c.jitter));
+            const px = (c.x + 0.5) * cellW;
+            const py = (c.y + 0.5) * cellH;
+
+            let color;
+            if (c.spark > 0) {
+              color = `rgba(194, 73, 43, ${Math.min(1, alpha * 0.96).toFixed(3)})`;
+            } else {
+              color = `rgba(18, 16, 14, ${alpha.toFixed(3)})`;
+            }
+
+            ctx.fillStyle = color;
+            ctx.fillText(ch, px, py);
+
+            // Micro-stroke deepest levels (10-11) for genuine bold letterpress thickness & depth
+            if (addThickness && c.lvl >= 10) {
+              ctx.strokeStyle = color;
+              ctx.strokeText(ch, px, py);
+            }
+          }
+        }
+      }
+
+      function tick() {
+        if (!visible || reducedMotion) return;
+        phase += 0.13;
+
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          if (c.spark > 0) c.spark--;
+
+          // Smooth cascade morph when switching between portraits
+          if (c.lvl !== c.targetLvl) {
+            if (Math.random() < 0.32) {
+              c.lvl += c.targetLvl > c.lvl ? 1 : -1;
+              const pool = POOLS[c.lvl];
+              c.idx = Math.floor(Math.random() * pool.length);
+            }
+            continue;
+          }
+
+          // Slow drifting wave across the full-viewport field
+          const wave = 0.5 + 0.5 * Math.sin(c.x * 0.085 + c.y * 0.065 - phase);
+          let flipChance = 0.020 + wave * 0.044;
+
+          if (pointer.active) {
+            const dx = c.x - pointer.x;
+            const dy = c.y - pointer.y;
+            if (dx * dx + dy * dy < 68) {
+              flipChance = 0.34;
+            }
+          }
+
+          if (c.lvl > 0 && Math.random() < flipChance) {
+            const pool = POOLS[c.lvl];
+            c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+            c.jitter = (Math.random() - 0.5) * (c.lvl >= 9 ? 0.06 : 0.12);
+            if (c.lvl >= 6 && Math.random() < 0.0055) {
+              c.spark = 2 + Math.floor(Math.random() * 3);
+            }
+          }
+        }
+
+        draw();
+      }
+
+      function showPortrait(index) {
+        if (!portraits.length) return;
+        activeIndex = (index + portraits.length) % portraits.length;
+        updateHud();
+        if (reducedMotion) {
+          rebuildGrid(false);
+        } else {
+          const targetLevels = computeLevelMap(portraits[activeIndex]);
+          for (let i = 0; i < cells.length; i++) {
+            cells[i].targetLvl = targetLevels[i];
+          }
+        }
+      }
+
+      // Client-side image-to-ASCII quantizer (matches scripts/add_portrait.py for instant live additions)
+      function ingestImageFile(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reject;
+          reader.onload = () => {
+            const img = new Image();
+            img.onerror = reject;
+            img.onload = () => {
+              const pCols = 104;
+              const aspect = img.naturalHeight / img.naturalWidth;
+              const pRows = Math.max(24, Math.round((pCols / CELL_ASPECT) * aspect));
+
+              const off = document.createElement("canvas");
+              off.width = pCols;
+              off.height = pRows;
+              const octx = off.getContext("2d", { willReadFrequently: true });
+              octx.drawImage(img, 0, 0, pCols, pRows);
+              const px = octx.getImageData(0, 0, pCols, pRows).data;
+
+              // Detect dark studio backdrop vs light backdrop from border median
+              const border = [];
+              for (let x = 0; x < pCols; x++) {
+                const idx = x * 4;
+                border.push(0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2]);
+              }
+              border.sort((a, b) => a - b);
+              const darkBg = border[Math.floor(border.length / 2)] < 48;
+
+              const hex = "0123456789ab";
+              const data = [];
+              for (let y = 0; y < pRows; y++) {
+                const ny = y / Math.max(1, pRows - 1);
+                let rowStr = "";
+                for (let x = 0; x < pCols; x++) {
+                  const nx = x / Math.max(1, pCols - 1);
+                  const idx = (y * pCols + x) * 4;
+                  let lum = 0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2];
+
+                  // Soft edge blend into deep dark ambient surround so head floats cleanly
+                  let fade = 0;
+                  if (ny > 0.84) fade = Math.max(fade, Math.pow((ny - 0.84) / 0.16, 2));
+                  if (nx < 0.07) fade = Math.max(fade, Math.pow((0.07 - nx) / 0.07, 2));
+                  else if (nx > 0.93) fade = Math.max(fade, Math.pow((nx - 0.93) / 0.07, 2));
+                  if (ny < 0.06) fade = Math.max(fade, Math.pow((0.06 - ny) / 0.06, 2));
+                  if (darkBg) {
+                    lum = lum * (1 - fade);
+                  } else {
+                    // For bright-background photos, blend outer ellipse gently into dark surround
+                    const ell = Math.hypot((nx - 0.5) / 0.44, (ny - 0.48) / 0.46);
+                    if (ell > 0.86) {
+                      const t = Math.min(1, (ell - 0.86) / 0.22);
+                      lum = lum * (1 - t * t);
+                    }
+                  }
+
+                  const dark = (255 - lum) / 255;
+                  let lvl;
+                  if (dark < 0.12) {
+                    lvl = 0;
+                  } else {
+                    const t = Math.pow((dark - 0.12) / 0.88, 0.94);
+                    lvl = Math.max(1, Math.min(11, Math.round(1 + t * 10)));
+                  }
+                  rowStr += hex[lvl];
+                }
+                data.push(rowStr);
+              }
+
+              resolve({
+                id: "custom-" + Date.now(),
+                title: file.name.replace(/\.[^.]+$/, ""),
+                cols: pCols,
+                rows: pRows,
+                aspect: Number(aspect.toFixed(4)),
+                ambient: 11,
+                data
+              });
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function handleFiles(fileList) {
+        const files = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
+        if (!files.length) return;
+        for (const f of files) {
+          try {
+            const p = await ingestImageFile(f);
+            portraits.push(p);
+          } catch (_) {
+            // Skip unreadable image
+          }
+        }
+        showPortrait(portraits.length - 1);
+      }
+
+      // Pointer stir + mobile horizontal swipe between studies
+      let swipeStart = null;
+      canvas.addEventListener("pointerdown", (e) => {
+        swipeStart = { x: e.clientX, y: e.clientY };
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        pointer.x = e.clientX / cellW;
+        pointer.y = e.clientY / cellH;
+        pointer.active = true;
+      });
+
+      canvas.addEventListener("pointerup", (e) => {
+        if (swipeStart && portraits.length > 1) {
+          const dx = e.clientX - swipeStart.x;
+          const dy = e.clientY - swipeStart.y;
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            showPortrait(activeIndex + (dx < 0 ? 1 : -1));
+          }
+        }
+        swipeStart = null;
+        if (e.pointerType !== "mouse") pointer.active = false;
+      });
+
+      canvas.addEventListener("pointerleave", () => {
+        pointer.active = false;
+      });
+
+      // Controls & keyboard
+      prevBtn.addEventListener("click", () => showPortrait(activeIndex - 1));
+      nextBtn.addEventListener("click", () => showPortrait(activeIndex + 1));
+      addBtn.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => {
+        handleFiles(fileInput.files);
+        fileInput.value = "";
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (portraits.length <= 1) return;
+        if (e.key === "ArrowRight" || e.key === " ") {
+          e.preventDefault();
+          showPortrait(activeIndex + 1);
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          showPortrait(activeIndex - 1);
+        }
+      });
+
+      // Drag-and-drop image support
+      let dragDepth = 0;
+      window.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dragDepth++;
+        dropVeil.classList.add("is-open");
+      });
+      window.addEventListener("dragover", (e) => {
+        e.preventDefault();
+      });
+      window.addEventListener("dragleave", () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dropVeil.classList.remove("is-open");
+      });
+      window.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        dropVeil.classList.remove("is-open");
+        if (e.dataTransfer && e.dataTransfer.files) {
+          handleFiles(e.dataTransfer.files);
+        }
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        visible = !document.hidden;
+      });
+
+      let resizeTimer = null;
+      window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => rebuildGrid(false), 60);
+      });
+
+      updateHud();
+      rebuildGrid(false);
+      if (!reducedMotion) {
+        setInterval(tick, 125);
+      }
+    })();
+  </script>
+</body>
+</html>
