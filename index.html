@@ -69,6 +69,7 @@
       justify-content: center;
       gap: 12px;
       z-index: 16;
+      pointer-events: none;
       font-family: var(--mono);
       font-size: 10px;
       letter-spacing: 0.08em;
@@ -197,6 +198,7 @@
       color: var(--ink);
       white-space: nowrap;
       flex-shrink: 0;
+      pointer-events: auto;
       transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
     }
 
@@ -581,24 +583,68 @@
     }
 
     @media (max-width: 640px) {
-      .hud {
-        gap: 10px;
-      }
       .hide-sm {
         display: none;
+      }
+      .top-frame {
+        padding-left: 42px;
+        padding-right: 112px;
+        gap: 7px;
+      }
+      .live-btn {
+        padding: 2px 7px;
+        font-size: 9.5px;
+      }
+      .live-btn:not([hidden]) + .live-bar.is-visible {
+        padding-left: 7px;
+      }
+      #live-bar-dot,
+      .live-state {
+        display: none;
+      }
+      .hud {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+        z-index: 17;
+      }
+      .hud-left {
+        position: fixed;
+        top: 0;
+        left: max(var(--frame), env(safe-area-inset-left));
+        height: max(var(--frame), env(safe-area-inset-top));
+        padding-top: max(0px, calc(env(safe-area-inset-top) - var(--frame)));
+        gap: 5px;
+      }
+      .hud-right {
+        position: fixed;
+        top: 0;
+        right: max(var(--frame), env(safe-area-inset-right));
+        height: max(var(--frame), env(safe-area-inset-top));
+        padding-top: max(0px, calc(env(safe-area-inset-top) - var(--frame)));
+        gap: 9px;
+        font-size: 9.5px;
+        letter-spacing: 0.05em;
+      }
+      .hud-right .sep,
+      #key-dot {
+        display: none;
+      }
+      .talk-wrap,
+      .talk-form {
+        width: 100%;
       }
       .talk-input {
         font-size: 12px;
       }
       .subtitle {
-        position: fixed;
-        left: max(var(--frame), env(safe-area-inset-left));
-        right: max(var(--frame), env(safe-area-inset-right));
-        bottom: 0;
-        min-height: max(var(--frame), env(safe-area-inset-bottom));
-        padding: 6px 8px max(6px, env(safe-area-inset-bottom));
-        z-index: 17;
+        padding: 5px 4px;
         font-size: 0.88rem;
+      }
+      .key-modal {
+        top: max(calc(var(--frame) + 8px), calc(env(safe-area-inset-top) + 8px));
+        bottom: auto;
       }
     }
 
@@ -640,7 +686,7 @@
   </div>
 
   <footer class="hud">
-    <div class="hud-group">
+    <div class="hud-group hud-left">
       <span class="brand">Bust</span>
       <span class="sep hide-sm">/</span>
       <span id="study-label" class="counter hide-sm">01</span>
@@ -659,7 +705,7 @@
       <div id="subtitle" class="subtitle" aria-live="polite"></div>
     </div>
 
-    <div class="hud-group">
+    <div class="hud-group hud-right">
       <button id="cam-btn" class="hud-btn" type="button" title="Let Bust see your video feed and react to your body language">
         <span id="cam-dot" class="dot is-ok"></span>Cam
       </button>
