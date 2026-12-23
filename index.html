@@ -765,6 +765,7 @@
   <input id="file-input" type="file" accept="image/*" multiple>
 
   <script src="portraits.js"></script>
+  <script src="hands.js"></script>
   <script>
     (function () {
       const stage = document.getElementById("stage");
@@ -997,19 +998,48 @@
         gestureUntil: 0
       };
 
-      // ── Playful Floating ASCII Hands (Sculptural Chiaroscuro Rig) ──────────
+      // ── Playful Floating Photographic Chiaroscuro ASCII Hands ──────────────
+      const RAW_HANDS = (window.BUST_HANDS && typeof window.BUST_HANDS === "object") ? window.BUST_HANDS : {};
+      const parsedHandCache = {};
+
+      function getParsedHand(pose) {
+        const key = RAW_HANDS[pose] ? pose : (RAW_HANDS.wave ? "wave" : Object.keys(RAW_HANDS)[0]);
+        if (!key) return null;
+        if (parsedHandCache[key]) return parsedHandCache[key];
+        const src = RAW_HANDS[key];
+        const total = src.cols * src.rows;
+        const buf = new Uint8Array(total);
+        let k = 0;
+        for (let y = 0; y < src.rows; y++) {
+          const row = src.data[y];
+          for (let x = 0; x < src.cols; x++) {
+            buf[k++] = parseInt(row[x], 16);
+          }
+        }
+        const entry = {
+          cols: src.cols,
+          rows: src.rows,
+          aspect: src.aspect || 1.6,
+          naturalSide: src.naturalSide === -1 ? -1 : 1,
+          ambient: src.ambient || 11,
+          buf
+        };
+        parsedHandCache[key] = entry;
+        return entry;
+      }
+
       const HAND_POSES = {
-        wave:  { curls: [0.06, 0.04, 0.04, 0.08, 0.12], splay: 1.28, wag: 0.24, rotBias: 0.14, inward: 0.00 },
-        peace: { curls: [0.84, 0.02, 0.02, 0.92, 0.95], splay: 1.55, wag: 0.07, rotBias: 0.07, inward: 0.03 },
-        point: { curls: [0.70, 0.01, 0.90, 0.93, 0.95], splay: 0.85, wag: 0.11, rotBias: -0.05, inward: 0.05 },
-        chin:  { curls: [0.28, 0.18, 0.72, 0.84, 0.88], splay: 0.82, wag: 0.03, rotBias: -0.20, inward: 0.14 },
-        open:  { curls: [0.12, 0.09, 0.09, 0.13, 0.18], splay: 1.08, wag: 0.09, rotBias: 0.10, inward: 0.02 }
+        wave:  { wag: 0.18, wagFreq: 7.4, rotBias:  0.07, inward: -0.02, scaleMul: 1.00, flexAmp: 0.032 },
+        peace: { wag: 0.06, wagFreq: 3.1, rotBias:  0.05, inward:  0.01, scaleMul: 0.98, flexAmp: 0.014 },
+        point: { wag: 0.09, wagFreq: 5.0, rotBias: -0.04, inward:  0.03, scaleMul: 0.96, flexAmp: 0.016 },
+        chin:  { wag: 0.025, wagFreq: 2.0, rotBias: -0.08, inward: 0.13, scaleMul: 0.94, flexAmp: 0.008 },
+        open:  { wag: 0.075, wagFreq: 3.2, rotBias: 0.04, inward:  0.02, scaleMul: 0.98, flexAmp: 0.020 }
       };
 
       function createHandState(side) {
         return {
           side,                 // -1 = left of head, +1 = right of head
-          appear: 0,            // 0 = hidden in void, 1 = fully sculpted & visible
+          appear: 0,            // 0 = dissolved in void, 1 = fully sculpted & visible
           pose: "wave",
           until: 0,             // active burst / cameo expiry timestamp
           yFrac: 0.64,          // current normalized vertical placement vs portrait height
@@ -1017,8 +1047,6 @@
           inward: 0,
           rot: 0,
           scale: 1,
-          curls: [0.1, 0.1, 0.1, 0.1, 0.1],
-          splay: 1.0,
           wagPhase: side < 0 ? 0 : 1.7,
           geom: null,
           prevBox: null
@@ -1033,12 +1061,16 @@
         const h = hands[sideIndex];
         if (!h) return;
         const now = Date.now();
-        h.pose = HAND_POSES[pose] ? pose : "wave";
+        const nextPose = HAND_POSES[pose] ? pose : "wave";
+        if (nextPose !== h.pose && h.appear > 0.25) {
+          h.appear = Math.min(h.appear, 0.35);
+        }
+        h.pose = nextPose;
         h.until = Math.max(h.until, now + (durationMs || 2800));
         if (typeof yFrac === "number") {
           h.targetY = Math.max(0.36, Math.min(0.80, yFrac));
         } else {
-          h.targetY = h.pose === "chin" ? 0.72 : (0.50 + Math.random() * 0.16);
+          h.targetY = h.pose === "chin" ? 0.72 : (0.52 + Math.random() * 0.15);
         }
       }
 
@@ -1937,36 +1969,27 @@
         blinkProgressForSampler = effectiveBlink;
       }
 
-      // ── Sculptural Chiaroscuro Floating Hands Renderer ─────────────────────
-      const FINGER_SPECS = [
-        // [baseX, baseY, len1, len2, baseAngle, r0, r1, isThumb]
-        [-0.178,  0.105, 0.155, 0.140, -0.78, 0.060, 0.046, true],  // Thumb (inner side)
-        [-0.148, -0.135, 0.185, 0.170, -0.15, 0.048, 0.036, false], // Index
-        [-0.046, -0.162, 0.205, 0.188,  0.01, 0.050, 0.037, false], // Middle
-        [ 0.058, -0.145, 0.185, 0.168,  0.14, 0.047, 0.035, false], // Ring
-        [ 0.152, -0.098, 0.140, 0.128,  0.28, 0.041, 0.031, false]  // Pinky
-      ];
-
+      // ── Photographic Chiaroscuro Floating Hands Renderer ───────────────────
       function stepHands(dt) {
         const now = Date.now();
 
         // Occasional playful idle / thinking / talking cameos
         if (headMode === "thinking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.18) {
-          summonHand(Math.random() < 0.5 ? 0 : 1, "chin", 2600, 0.72);
+          summonHand(Math.random() < 0.5 ? 0 : 1, "chin", 2700, 0.72);
         } else if (headMode === "talking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.12) {
-          summonHand(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.7 ? "open" : "point", 2400, 0.62);
+          summonHand(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.68 ? "open" : "point", 2500, 0.62);
         } else if (headMode === "idle" && now >= nextIdleHandAt && hands[0].until < now && hands[1].until < now) {
           const poses = ["wave", "peace", "point", "open"];
           const pool = poses.filter((p) => p !== lastIdleHandPose);
           const pick = pool[Math.floor(Math.random() * pool.length)];
           lastIdleHandPose = pick;
           const sideIdx = Math.random() < 0.5 ? 0 : 1;
-          summonHand(sideIdx, pick, 3100 + Math.random() * 1100, 0.52 + Math.random() * 0.14);
+          summonHand(sideIdx, pick, 3200 + Math.random() * 1100, 0.54 + Math.random() * 0.14);
           nextIdleHandAt = now + 13500 + Math.random() * 9500;
         }
 
-        const appearSmooth = Math.min(1, dt * 4.8);
-        const poseSmooth = Math.min(1, dt * 7.5);
+        const appearSmooth = Math.min(1, dt * 4.4);
+        const poseSmooth = Math.min(1, dt * 6.8);
 
         for (let i = 0; i < 2; i++) {
           const h = hands[i];
@@ -1985,211 +2008,197 @@
           }
 
           const spec = HAND_POSES[h.pose] || HAND_POSES.wave;
-          for (let f = 0; f < 5; f++) {
-            const micro = Math.sin(animTime * (2.2 + f * 0.35) + h.wagPhase) * 0.025;
-            h.curls[f] += (Math.max(0, Math.min(1, spec.curls[f] + micro)) - h.curls[f]) * poseSmooth;
-          }
-          h.splay += (spec.splay - h.splay) * poseSmooth;
           h.yFrac += (h.targetY - h.yFrac) * poseSmooth;
           h.inward += (spec.inward - h.inward) * poseSmooth;
 
-          const wagFreq = h.pose === "wave" ? 8.2 : (h.pose === "point" ? 5.6 : 2.8);
-          const wagAmp = spec.wag * (camEnergy > 0.3 ? 1.25 : 1.0);
-          const targetRot = (spec.rotBias + Math.sin(animTime * wagFreq + h.wagPhase) * wagAmp) * h.side;
+          const wagAmp = spec.wag * (camEnergy > 0.3 ? 1.22 : 1.0);
+          const targetRot = (spec.rotBias + Math.sin(animTime * spec.wagFreq + h.wagPhase) * wagAmp) * h.side;
           h.rot += (targetRot - h.rot) * poseSmooth;
 
-          const targetScale = 1.0 + Math.sin(animTime * 1.9 + h.wagPhase) * 0.025;
+          const targetScale = 1.0 + Math.sin(animTime * 1.85 + h.wagPhase) * 0.024;
           h.scale += (targetScale - h.scale) * poseSmooth;
         }
       }
 
       function prepareHandGeom(h) {
+        const parsedHand = getParsedHand(h.pose);
+        if (!parsedHand) {
+          h.geom = null;
+          return null;
+        }
+
+        const spec = HAND_POSES[h.pose] || HAND_POSES.wave;
         const pHeightPx = pBox.h * cellH;
         const pWidthPx = pBox.w * cellW;
         const pCenterX = (pBox.ox + pBox.w * 0.5) * cellW;
         const pTopY = pBox.oy * cellH;
 
-        const scalePx = Math.max(46, pHeightPx * 0.34 * h.scale * (0.94 + rig.headZ * 0.14));
-        const rawCx = pCenterX + h.side * pWidthPx * (0.54 - h.inward) + rig.headDx * pWidthPx * 0.38;
-        const cxPx = Math.max(scalePx * 0.48, Math.min(sw - scalePx * 0.48, rawCx));
-        const risePx = (1 - h.appear) * pHeightPx * 0.16;
-        const bobPx = Math.sin(animTime * 2.1 + h.wagPhase) * 3.2;
+        const handH = Math.max(84, pHeightPx * 0.56 * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16));
+        const handW = handH / parsedHand.aspect;
+
+        const rawCx = pCenterX + h.side * (pWidthPx * (0.54 - h.inward) + handW * 0.14) + rig.headDx * pWidthPx * 0.38;
+        const cxPx = Math.max(handW * 0.52, Math.min(sw - handW * 0.52, rawCx));
+        const risePx = (1 - h.appear) * pHeightPx * 0.14;
+        const bobPx = Math.sin(animTime * 2.0 + h.wagPhase) * 3.0;
         const cyPx = Math.max(
-          scalePx * 0.62,
-          Math.min(sh - scalePx * 0.42, pTopY + pHeightPx * h.yFrac + risePx + bobPx + rig.headDy * pHeightPx * 0.35)
+          handH * 0.54,
+          Math.min(sh - handH * 0.46, pTopY + pHeightPx * h.yFrac + risePx + bobPx + rig.headDy * pHeightPx * 0.35)
         );
 
+        // Rotate naturally around the real lower wrist joint (normalized 0.50, 0.84)
+        const pivotX = cxPx;
+        const pivotY = cyPx + handH * 0.34;
         const cosR = Math.cos(-h.rot);
         const sinR = Math.sin(-h.rot);
+        const flipX = (h.side !== parsedHand.naturalSide);
+        const flexShift = Math.sin(animTime * spec.wagFreq + h.wagPhase - 0.65) * spec.flexAmp * h.side;
 
-        // Precompute articulated 2-segment finger capsules in hand-local isotropic coords
-        const segs = [];
-        for (let f = 0; f < 5; f++) {
-          const sp = FINGER_SPECS[f];
-          const curl = h.curls[f];
-          const isThumb = sp[7];
-          const bx = sp[0];
-          const by = sp[1];
-          const l1 = sp[2];
-          const l2 = sp[3];
-          const r0 = sp[5];
-          const r1 = sp[6];
+        const posZ = rig.headZ > 0 ? rig.headZ : 0;
+        const shOffX = (0.045 + posZ * 0.065) * handW;
+        const shOffY = (0.050 + posZ * 0.070) * handH;
 
-          let mx, my, tx, ty;
-          if (isThumb) {
-            // Thumb curls inward smoothly across the lower palm
-            const ang = sp[4] + curl * 1.05;
-            const f1 = 1 - curl * 0.28;
-            const f2 = 1 - curl * 0.45;
-            mx = bx + Math.sin(ang) * l1 * f1;
-            my = by - Math.cos(ang) * l1 * f1;
-            const ang2 = ang + 0.25 + curl * 0.72;
-            tx = mx + Math.sin(ang2) * l2 * f2;
-            ty = my - Math.cos(ang2) * l2 * f2;
-          } else {
-            // Spread out further in wave/peace; tuck cleanly down into the palm when curled
-            const splayAng = sp[4] * h.splay + (h.pose === "peace" && f === 2 ? 0.14 : 0);
-            const proj1 = 1 - curl * 0.90;
-            const proj2 = 1 - curl * 1.42;
-            mx = bx + Math.sin(splayAng) * l1 * proj1;
-            my = by - Math.cos(splayAng) * l1 * proj1;
-            tx = mx + Math.sin(splayAng * 0.5) * l2 * proj2;
-            ty = my - Math.cos(splayAng * 0.5) * l2 * proj2;
-          }
-
-          const rm = (r0 + r1) * 0.5;
-          const dx1 = mx - bx;
-          const dy1 = my - by;
-          const dx2 = tx - mx;
-          const dy2 = ty - my;
-          segs.push({
-            ax: bx, ay: by, dx: dx1, dy: dy1, invLenSq: 1 / Math.max(1e-5, dx1 * dx1 + dy1 * dy1),
-            r0, dr: rm - r0, isThumb, curled: curl > 0.55
-          });
-          segs.push({
-            ax: mx, ay: my, dx: dx2, dy: dy2, invLenSq: 1 / Math.max(1e-5, dx2 * dx2 + dy2 * dy2),
-            r0: rm, dr: r1 - rm, isThumb, curled: curl > 0.55
-          });
-        }
-
-        const boundPx = scalePx * 0.86;
+        const padX = handW * 0.68 + shOffX;
+        const padTop = handH * 0.66;
+        const padBot = handH * 0.58 + shOffY;
         const box = {
-          x0: Math.max(0, Math.floor((cxPx - boundPx) / cellW)),
-          y0: Math.max(0, Math.floor((cyPx - boundPx * 1.05) / cellH)),
-          x1: Math.min(cols - 1, Math.ceil((cxPx + boundPx) / cellW)),
-          y1: Math.min(rows - 1, Math.ceil((cyPx + boundPx * 1.02) / cellH))
+          x0: Math.max(0, Math.floor((cxPx - padX) / cellW)),
+          y0: Math.max(0, Math.floor((cyPx - padTop) / cellH)),
+          x1: Math.min(cols - 1, Math.ceil((cxPx + padX) / cellW)),
+          y1: Math.min(rows - 1, Math.ceil((cyPx + padBot) / cellH))
         };
 
         h.geom = {
-          cxPx, cyPx, invScale: 1 / scalePx, cosR, sinR, segs, box
+          parsedHand,
+          pivotX,
+          pivotY,
+          invW: 1 / handW,
+          invH: 1 / handH,
+          cosR,
+          sinR,
+          flipX,
+          flexShift,
+          shOffX,
+          shOffY,
+          box
         };
         return box;
       }
 
       function sampleHandCell(h, gx, gy, ambient) {
         const g = h.geom;
-        const rx = ((gx + 0.5) * cellW - g.cxPx) * g.invScale;
-        const ry = ((gy + 0.5) * cellH - g.cyPx) * g.invScale;
+        if (!g) return ambient;
+        const ph = g.parsedHand;
 
-        // Rotate into hand-local frame and mirror left hand so thumb always faces inward toward Bust
-        let lx = (rx * g.cosR - ry * g.sinR) * h.side;
-        const ly = rx * g.sinR + ry * g.cosR;
+        const px = (gx + 0.5) * cellW;
+        const py = (gy + 0.5) * cellH;
+        const dx = px - g.pivotX;
+        const dy = py - g.pivotY;
+        const rx = dx * g.cosR - dy * g.sinR;
+        const ry = dx * g.sinR + dy * g.cosR;
+        let nx = 0.50 + rx * g.invW;
+        const ny = 0.84 + ry * g.invH;
+        if (ny < 0.80) {
+          const above = (0.80 - ny) / 0.80;
+          nx += g.flexShift * above * above;
+        }
+        if (g.flipX) nx = 1 - nx;
 
-        if (lx < -0.68 || lx > 0.62 || ly < -0.76 || ly > 0.74) return ambient;
+        if (nx < 0 || nx >= 1 || ny < 0 || ny >= 1) return ambient;
 
-        // 1. Palm rounded dome (slightly taller to bridge smoothly into the knuckle line)
-        const pmx = lx / 0.220;
-        const pmy = (ly - 0.032) / 0.238;
-        let baseH = Math.max(0, 1 - (pmx * pmx + pmy * pmy));
-        let bnx = pmx * baseH;
-        let bny = pmy * baseH;
+        const hCols = ph.cols;
+        const hRows = ph.rows;
+        const buf = ph.buf;
+        const ix = Math.max(0, Math.min(hCols - 1, Math.floor(nx * hCols)));
+        const iy = Math.max(0, Math.min(hRows - 1, Math.floor(ny * hRows)));
+        let rawLvl = buf[iy * hCols + ix];
 
-        // 2. Wrist & lower forearm fading smoothly down into dark ink void
-        {
-          const wx = lx - 0.01;
-          const wy = ly - 0.22;
-          const wt = Math.max(0, Math.min(1, (wx * 0.03 + wy * 0.48) / (0.03 * 0.03 + 0.48 * 0.48)));
-          const ddx = wx - 0.03 * wt;
-          const ddy = wy - 0.48 * wt;
-          const wr = 0.145 - 0.025 * wt;
-          const wh = Math.max(0, 1 - (ddx * ddx + ddy * ddy) / (wr * wr));
-          if (wh > 0) {
-            // Smooth union with palm
-            const s = Math.max(0, 0.18 - Math.abs(baseH - wh));
-            baseH = Math.max(baseH, wh) + (s * s) / 0.72;
-            bnx += (ddx / wr) * wh * 0.85;
-            bny += (ddy / wr) * wh * 0.85;
-          }
+        if (rawLvl >= ambient) return ambient;
+
+        // Match Bust's optical rack-focus (5-tap blur when receding, crisp micro-sharpening when forward)
+        const z = rig.headZ;
+        if (z < -0.06) {
+          const blur = Math.min(1, (-z - 0.06) / 0.94);
+          const step = Math.max(1, Math.round(blur * 2.8));
+          const xL = ix > step ? ix - step : 0;
+          const xR = ix + step < hCols ? ix + step : hCols - 1;
+          const yU = iy > step ? iy - step : 0;
+          const yD = iy + step < hRows ? iy + step : hRows - 1;
+          const avg = (
+            buf[iy * hCols + xL] +
+            buf[iy * hCols + xR] +
+            buf[yU * hCols + ix] +
+            buf[yD * hCols + ix]
+          ) * 0.25;
+          rawLvl = Math.round(rawLvl * (1 - blur * 0.64) + avg * (blur * 0.64));
+        } else if (z > 0.08) {
+          const sharp = Math.min(0.36, (z - 0.08) * 0.42);
+          const xL = ix > 1 ? ix - 1 : 0;
+          const xR = ix + 1 < hCols ? ix + 1 : hCols - 1;
+          const yU = iy > 1 ? iy - 1 : 0;
+          const yD = iy + 1 < hRows ? iy + 1 : hRows - 1;
+          const avg = (
+            buf[iy * hCols + xL] +
+            buf[iy * hCols + xR] +
+            buf[yU * hCols + ix] +
+            buf[yD * hCols + ix]
+          ) * 0.25;
+          rawLvl = Math.max(0, Math.min(ambient, Math.round(rawLvl + (rawLvl - avg) * sharp)));
         }
 
-        // 3. Articulated fingers (thumb blends smoothly into palm; 4 fingers stay crisp & distinct!)
-        let fingerH = 0;
-        let fnx = 0;
-        let fny = 0;
-        let fingerShade = 1.0;
-
-        const segs = g.segs;
-        for (let i = 0; i < segs.length; i++) {
-          const s = segs[i];
-          const px = lx - s.ax;
-          const py = ly - s.ay;
-          const t = Math.max(0, Math.min(1, (px * s.dx + py * s.dy) * s.invLenSq));
-          const ddx = px - s.dx * t;
-          const ddy = py - s.dy * t;
-          const r = s.r0 + s.dr * t;
-          const sh = 1 - (ddx * ddx + ddy * ddy) / (r * r);
-          if (sh <= 0) continue;
-
-          if (s.isThumb) {
-            const blend = Math.max(0, 0.16 - Math.abs(baseH - sh));
-            baseH = Math.max(baseH, sh) + (blend * blend) / 0.64;
-            bnx += (ddx / r) * sh;
-            bny += (ddy / r) * sh;
-          } else if (sh > fingerH) {
-            fingerH = sh;
-            fnx = ddx / r;
-            fny = ddy / r;
-            fingerShade = s.curled ? 0.82 : 1.04;
-          }
+        // Smooth organic emergence & dissolve into the surrounding dark code void
+        if (h.appear < 0.995) {
+          rawLvl = Math.round(ambient - (ambient - rawLvl) * h.appear);
         }
+        if (rawLvl >= ambient) return ambient;
 
-        let H, nx, ny, shadeMul;
-        const knuckleBlend = (fingerH > 0 && baseH > 0) ? Math.max(0, 0.16 - Math.abs(baseH - fingerH)) : 0;
-        const mergedH = Math.max(baseH, fingerH) + (knuckleBlend * knuckleBlend) / 0.64;
-        if (fingerH > baseH) {
-          H = mergedH;
-          nx = fnx;
-          ny = fny;
-          shadeMul = fingerShade;
-        } else {
-          H = mergedH;
-          const bLen = Math.hypot(bnx, bny, 0.001);
-          const scaleN = Math.min(1, bLen);
-          nx = (bnx / bLen) * scaleN;
-          ny = (bny / bLen) * scaleN;
-          shadeMul = 0.96;
+        return applyDepthTone(rawLvl, ambient);
+      }
+
+      // Soft cast depth shadow projected down-right behind the floating photographic hand
+      function sampleHandShadow(h, gx, gy, shadowStrength) {
+        const g = h.geom;
+        if (!g || shadowStrength <= 0.01) return 0;
+        const ph = g.parsedHand;
+
+        const px = (gx + 0.5) * cellW - g.shOffX;
+        const py = (gy + 0.5) * cellH - g.shOffY;
+        const dx = px - g.pivotX;
+        const dy = py - g.pivotY;
+        const rx = dx * g.cosR - dy * g.sinR;
+        const ry = dx * g.sinR + dy * g.cosR;
+        let nx = 0.50 + rx * g.invW;
+        const ny = 0.84 + ry * g.invH;
+        if (ny < 0.80) {
+          const above = (0.80 - ny) / 0.80;
+          nx += g.flexShift * above * above;
         }
+        if (g.flipX) nx = 1 - nx;
 
-        if (H <= 0.04) return ambient;
+        if (nx < 0 || nx >= 1 || ny < 0 || ny >= 1) return 0;
 
-        // Studio chiaroscuro 3D lighting matching Bust's portrait (upper-left key light)
-        const clampedH = Math.min(1, H);
-        const nz = Math.sqrt(Math.max(0.05, clampedH));
-        const invN = 1 / Math.hypot(nx, ny, nz);
-        const nX = nx * invN * h.side; // un-mirror normal X so studio light comes from consistent side!
-        const nY = ny * invN;
-        const nZ = nz * invN;
+        const hCols = ph.cols;
+        const hRows = ph.rows;
+        const buf = ph.buf;
+        const ix = Math.max(0, Math.min(hCols - 1, Math.floor(nx * hCols)));
+        const iy = Math.max(0, Math.min(hRows - 1, Math.floor(ny * hRows)));
 
-        const keyLight = Math.max(0, nX * -0.34 + nY * -0.44 + nZ * 0.83);
-        const rimLight = Math.max(0, 0.18 + keyLight * 0.88);
-        const edge = Math.min(1, clampedH * 2.1);
-        const wristFade = ly > 0.30 ? Math.max(0, 1 - (ly - 0.30) / 0.36) : 1.0;
+        // Soft 5-tap penumbra blur for realistic elevated shadow edge
+        const step = 3;
+        const xL = ix > step ? ix - step : 0;
+        const xR = ix + step < hCols ? ix + step : hCols - 1;
+        const yU = iy > step ? iy - step : 0;
+        const yD = iy + step < hRows ? iy + step : hRows - 1;
+        const avg = (
+          buf[iy * hCols + ix] * 2 +
+          buf[iy * hCols + xL] +
+          buf[iy * hCols + xR] +
+          buf[yU * hCols + ix] +
+          buf[yD * hCols + ix]
+        ) / 6;
 
-        const lum = Math.min(1, rimLight * shadeMul * edge * wristFade * h.appear);
-        if (lum < 0.07) return ambient;
-
-        const lvl = Math.max(1, Math.min(ambient, Math.round(ambient - Math.pow(lum, 0.84) * 9.8)));
-        return applyDepthTone(lvl, ambient);
+        if (avg >= 10.2) return 0;
+        const density = Math.min(1, (10.2 - avg) / 7.2);
+        return Math.min(5, Math.round(density * shadowStrength * h.appear * 5));
       }
 
       let blinkProgressForSampler = 0;
@@ -2387,7 +2396,8 @@
                 changed = true;
               }
 
-              // Floating hands share the head's focal plane; cells vacated outside pBox return to bgSoft
+              // Floating hands share the head's focal plane & cast warm-umber shadow behind them
+              const inCurr = inCurrY && x >= currBox.x0 && x <= currBox.x1;
               if (handLvl < parsed.ambient) {
                 if (c.shade !== 0) {
                   c.shade = 0;
@@ -2397,14 +2407,21 @@
                   c.soft = headSoft;
                   changed = true;
                 }
-              } else if (!inFace) {
-                if (c.shade !== 0) {
-                  c.shade = 0;
+              } else {
+                const hShade = (inCurr && shadowStrength > 0.01 && newLvl >= 10)
+                  ? sampleHandShadow(h, x, y, shadowStrength)
+                  : 0;
+                const targetShade = inFace ? Math.max(c.shade, hShade) : hShade;
+                if (targetShade !== c.shade) {
+                  c.shade = targetShade;
                   changed = true;
                 }
-                if (c.soft !== bgSoft) {
-                  c.soft = bgSoft;
-                  changed = true;
+                if (!inFace) {
+                  const targetSoft = targetShade > 0 ? Math.max(0, bgSoft - 2) : bgSoft;
+                  if (c.soft !== targetSoft) {
+                    c.soft = targetSoft;
+                    changed = true;
+                  }
                 }
               }
 
