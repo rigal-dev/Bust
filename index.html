@@ -759,9 +759,18 @@
   </aside>
 
   <script src="portraits.js"></script>
-  <script src="hands.js"></script>
+  <!-- <script src="hands.js"></script> (loaded dynamically only when ENABLE_HANDS is true) -->
   <script>
     (function () {
+      // ── Feature Flags ──────────────────────────────────────────────────────
+      const ENABLE_HANDS = false;
+
+      if (ENABLE_HANDS && !window.BUST_HANDS) {
+        const handsScript = document.createElement("script");
+        handsScript.src = "hands.js";
+        document.head.appendChild(handsScript);
+      }
+
       const stage = document.getElementById("stage");
       const canvas = document.getElementById("bust-canvas");
       const ctx = canvas.getContext("2d");
@@ -992,15 +1001,16 @@
         baseBeta: null
       };
 
-      // ── Playful Floating Photographic Chiaroscuro ASCII Hands ──────────────
-      const RAW_HANDS = (window.BUST_HANDS && typeof window.BUST_HANDS === "object") ? window.BUST_HANDS : {};
+      // ── Playful Floating Photographic Chiaroscuro ASCII Hands (behind ENABLE_HANDS) ──
       const parsedHandCache = {};
 
       function getParsedHand(pose) {
-        const key = RAW_HANDS[pose] ? pose : (RAW_HANDS.wave ? "wave" : Object.keys(RAW_HANDS)[0]);
+        if (!ENABLE_HANDS) return null;
+        const rawHands = (window.BUST_HANDS && typeof window.BUST_HANDS === "object") ? window.BUST_HANDS : {};
+        const key = rawHands[pose] ? pose : (rawHands.wave ? "wave" : Object.keys(rawHands)[0]);
         if (!key) return null;
         if (parsedHandCache[key]) return parsedHandCache[key];
-        const src = RAW_HANDS[key];
+        const src = rawHands[key];
         const total = src.cols * src.rows;
         const buf = new Uint8Array(total);
         let k = 0;
@@ -1059,6 +1069,7 @@
       let lastIdleHandPose = "";
 
       function summonHand(sideIndex, pose, durationMs, yFrac) {
+        if (!ENABLE_HANDS) return;
         const h = hands[sideIndex];
         if (!h) return;
         const now = Date.now();
@@ -1950,6 +1961,7 @@
 
       // ── Body-Connected Photographic Chiaroscuro Hands Renderer ─────────────
       function stepHands(dt) {
+        if (!ENABLE_HANDS) return;
         const now = Date.now();
 
         // Subtle, natural gestural expression tied to thinking, speaking, and quiet presence
@@ -2223,7 +2235,7 @@
 
         const dt = 0.05; // 20fps animation cadence
         stepRig(dt);
-        stepHands(dt);
+        if (ENABLE_HANDS) stepHands(dt);
 
         const parsed = getParsedPortrait(portraits[activeIndex]);
         const doAmbientShimmer = (frameCounter % 3 === 0); // ambient field shimmers every ~150ms
@@ -2297,103 +2309,105 @@
           }
         }
 
-        // 2. Composite both photographic ASCII hands simultaneously (prevents overlap box erasure!)
+        // 2. Composite both photographic ASCII hands simultaneously (behind ENABLE_HANDS)
         const activeBoxes = [];
-        const currBoxes = [null, null];
-        const uBoxes = [null, null];
-        for (let i = 0; i < 2; i++) {
-          const h = hands[i];
-          const isVisible = h.appear > 0.001;
-          const currBox = isVisible ? prepareHandGeom(h) : null;
-          const prevBox = h.prevBox;
-          currBoxes[i] = currBox;
-          if (currBox) activeBoxes.push(currBox);
-          if (currBox || prevBox) {
-            uBoxes[i] = {
-              x0: prevBox && currBox ? Math.min(prevBox.x0, currBox.x0) : (currBox ? currBox.x0 : prevBox.x0),
-              y0: prevBox && currBox ? Math.min(prevBox.y0, currBox.y0) : (currBox ? currBox.y0 : prevBox.y0),
-              x1: prevBox && currBox ? Math.max(prevBox.x1, currBox.x1) : (currBox ? currBox.x1 : prevBox.x1),
-              y1: prevBox && currBox ? Math.max(prevBox.y1, currBox.y1) : (currBox ? currBox.y1 : prevBox.y1)
-            };
-          }
-        }
-
-        const c0 = currBoxes[0];
-        const c1 = currBoxes[1];
-        for (let bi = 0; bi < 2; bi++) {
-          const uBox = uBoxes[bi];
-          if (!uBox) continue;
-
-          for (let y = uBox.y0; y <= uBox.y1; y++) {
-            const rowOff = y * cols;
-            const inFaceY = y >= pBox.y0 && y <= pBox.y1;
-            const inC0Y = c0 && y >= c0.y0 && y <= c0.y1;
-            const inC1Y = c1 && y >= c1.y0 && y <= c1.y1;
-            for (let x = uBox.x0; x <= uBox.x1; x++) {
-              const c = cells[rowOff + x];
-              if (c._hFrame === frameCounter) continue;
-              c._hFrame = frameCounter;
-
-              let changed = false;
-              const inFace = inFaceY && x >= pBox.x0 && x <= pBox.x1;
-              const baseLvl = inFace ? c.lvl : parsed.ambient;
-
-              const inC0 = inC0Y && x >= c0.x0 && x <= c0.x1;
-              const inC1 = inC1Y && x >= c1.x0 && x <= c1.x1;
-              const h0Lvl = inC0 ? sampleHandCell(hands[0], x, y, parsed.ambient) : parsed.ambient;
-              const h1Lvl = inC1 ? sampleHandCell(hands[1], x, y, parsed.ambient) : parsed.ambient;
-
-              let handLvl = parsed.ambient;
-              if (h0Lvl < 10 && h1Lvl < 10) {
-                handLvl = hands[1].appear > hands[0].appear ? h1Lvl : h0Lvl;
-              } else if (h0Lvl < 10) {
-                handLvl = h0Lvl;
-              } else if (h1Lvl < 10) {
-                handLvl = h1Lvl;
-              } else {
-                handLvl = h0Lvl < h1Lvl ? h0Lvl : h1Lvl;
-              }
-
-              // Foreground hand cleanly occludes the face behind it; where bordering lit face
-              // skin (baseLvl <= 8), draw a light 1-cell hairline contour so the hand stands out
-              let newLvl;
-              if (handLvl < 10) {
-                newLvl = handLvl;
-              } else if (
-                inFace && baseLvl <= 8 && (
-                  (inC0 && isNearHandEdge(hands[0], x, y, parsed.ambient)) ||
-                  (inC1 && isNearHandEdge(hands[1], x, y, parsed.ambient))
-                )
-              ) {
-                newLvl = Math.min(8, Math.max(baseLvl + 3, 6));
-              } else {
-                newLvl = handLvl < baseLvl ? handLvl : baseLvl;
-              }
-
-              if (newLvl !== c.lvl) {
-                c.lvl = newLvl;
-                const pool = POOLS[newLvl];
-                c.idx = c.idx % pool.length;
-                changed = true;
-              }
-
-              if (doAmbientShimmer && handLvl < parsed.ambient && Math.random() < 0.085) {
-                const pool = POOLS[c.lvl];
-                c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
-                c.jitter = (Math.random() - 0.5) * 0.10;
-                if (c.lvl >= 3 && c.lvl <= 8 && Math.random() < 0.025) {
-                  c.spark = 2 + Math.floor(Math.random() * 2);
-                }
-                changed = true;
-              }
-
-              if (changed) markDirty(c);
+        if (ENABLE_HANDS) {
+          const currBoxes = [null, null];
+          const uBoxes = [null, null];
+          for (let i = 0; i < 2; i++) {
+            const h = hands[i];
+            const isVisible = h.appear > 0.001;
+            const currBox = isVisible ? prepareHandGeom(h) : null;
+            const prevBox = h.prevBox;
+            currBoxes[i] = currBox;
+            if (currBox) activeBoxes.push(currBox);
+            if (currBox || prevBox) {
+              uBoxes[i] = {
+                x0: prevBox && currBox ? Math.min(prevBox.x0, currBox.x0) : (currBox ? currBox.x0 : prevBox.x0),
+                y0: prevBox && currBox ? Math.min(prevBox.y0, currBox.y0) : (currBox ? currBox.y0 : prevBox.y0),
+                x1: prevBox && currBox ? Math.max(prevBox.x1, currBox.x1) : (currBox ? currBox.x1 : prevBox.x1),
+                y1: prevBox && currBox ? Math.max(prevBox.y1, currBox.y1) : (currBox ? currBox.y1 : prevBox.y1)
+              };
             }
           }
-        }
 
-        hands[0].prevBox = currBoxes[0];
-        hands[1].prevBox = currBoxes[1];
+          const c0 = currBoxes[0];
+          const c1 = currBoxes[1];
+          for (let bi = 0; bi < 2; bi++) {
+            const uBox = uBoxes[bi];
+            if (!uBox) continue;
+
+            for (let y = uBox.y0; y <= uBox.y1; y++) {
+              const rowOff = y * cols;
+              const inFaceY = y >= pBox.y0 && y <= pBox.y1;
+              const inC0Y = c0 && y >= c0.y0 && y <= c0.y1;
+              const inC1Y = c1 && y >= c1.y0 && y <= c1.y1;
+              for (let x = uBox.x0; x <= uBox.x1; x++) {
+                const c = cells[rowOff + x];
+                if (c._hFrame === frameCounter) continue;
+                c._hFrame = frameCounter;
+
+                let changed = false;
+                const inFace = inFaceY && x >= pBox.x0 && x <= pBox.x1;
+                const baseLvl = inFace ? c.lvl : parsed.ambient;
+
+                const inC0 = inC0Y && x >= c0.x0 && x <= c0.x1;
+                const inC1 = inC1Y && x >= c1.x0 && x <= c1.x1;
+                const h0Lvl = inC0 ? sampleHandCell(hands[0], x, y, parsed.ambient) : parsed.ambient;
+                const h1Lvl = inC1 ? sampleHandCell(hands[1], x, y, parsed.ambient) : parsed.ambient;
+
+                let handLvl = parsed.ambient;
+                if (h0Lvl < 10 && h1Lvl < 10) {
+                  handLvl = hands[1].appear > hands[0].appear ? h1Lvl : h0Lvl;
+                } else if (h0Lvl < 10) {
+                  handLvl = h0Lvl;
+                } else if (h1Lvl < 10) {
+                  handLvl = h1Lvl;
+                } else {
+                  handLvl = h0Lvl < h1Lvl ? h0Lvl : h1Lvl;
+                }
+
+                // Foreground hand cleanly occludes the face behind it; where bordering lit face
+                // skin (baseLvl <= 8), draw a light 1-cell hairline contour so the hand stands out
+                let newLvl;
+                if (handLvl < 10) {
+                  newLvl = handLvl;
+                } else if (
+                  inFace && baseLvl <= 8 && (
+                    (inC0 && isNearHandEdge(hands[0], x, y, parsed.ambient)) ||
+                    (inC1 && isNearHandEdge(hands[1], x, y, parsed.ambient))
+                  )
+                ) {
+                  newLvl = Math.min(8, Math.max(baseLvl + 3, 6));
+                } else {
+                  newLvl = handLvl < baseLvl ? handLvl : baseLvl;
+                }
+
+                if (newLvl !== c.lvl) {
+                  c.lvl = newLvl;
+                  const pool = POOLS[newLvl];
+                  c.idx = c.idx % pool.length;
+                  changed = true;
+                }
+
+                if (doAmbientShimmer && handLvl < parsed.ambient && Math.random() < 0.085) {
+                  const pool = POOLS[c.lvl];
+                  c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+                  c.jitter = (Math.random() - 0.5) * 0.10;
+                  if (c.lvl >= 3 && c.lvl <= 8 && Math.random() < 0.025) {
+                    c.spark = 2 + Math.floor(Math.random() * 2);
+                  }
+                  changed = true;
+                }
+
+                if (changed) markDirty(c);
+              }
+            }
+          }
+
+          hands[0].prevBox = currBoxes[0];
+          hands[1].prevBox = currBoxes[1];
+        }
 
         // 3. Ambient surrounding code field shimmer (every 3rd frame = ~150ms)
         if (doAmbientShimmer) {
@@ -3056,25 +3070,27 @@
           vision.rightHandY += ((rightFlankY / rightFlankMotion) - vision.rightHandY) * 0.36;
         }
 
-        // Subtly mirror raised hands with natural open-palm gestural presence
-        if (vision.leftHand > 0.34 && vision.rightHand > 0.34) {
-          if (now > hands[0].until) summonHand(0, "open", 2400, 0.36 + vision.leftHandY * 0.44);
-          if (now > hands[1].until) summonHand(1, "open", 2400, 0.36 + vision.rightHandY * 0.44);
-          if (now > vision.gestureUntil) {
-            vision.gestureUntil = now + 2200;
-            setWatchCue("Following hands", "mirroring your hands", 2200);
-          }
-        } else if (vision.leftHand > 0.34 && now > hands[0].until) {
-          summonHand(0, "open", 2400, 0.36 + vision.leftHandY * 0.44);
-          if (now > vision.gestureUntil) {
-            vision.gestureUntil = now + 2000;
-            setWatchCue("Following hand", "mirroring your hand", 2000);
-          }
-        } else if (vision.rightHand > 0.34 && now > hands[1].until) {
-          summonHand(1, "open", 2400, 0.36 + vision.rightHandY * 0.44);
-          if (now > vision.gestureUntil) {
-            vision.gestureUntil = now + 2000;
-            setWatchCue("Following hand", "mirroring your hand", 2000);
+        // Subtly mirror raised hands with natural open-palm gestural presence (behind ENABLE_HANDS)
+        if (ENABLE_HANDS) {
+          if (vision.leftHand > 0.34 && vision.rightHand > 0.34) {
+            if (now > hands[0].until) summonHand(0, "open", 2400, 0.36 + vision.leftHandY * 0.44);
+            if (now > hands[1].until) summonHand(1, "open", 2400, 0.36 + vision.rightHandY * 0.44);
+            if (now > vision.gestureUntil) {
+              vision.gestureUntil = now + 2200;
+              setWatchCue("Following hands", "mirroring your hands", 2200);
+            }
+          } else if (vision.leftHand > 0.34 && now > hands[0].until) {
+            summonHand(0, "open", 2400, 0.36 + vision.leftHandY * 0.44);
+            if (now > vision.gestureUntil) {
+              vision.gestureUntil = now + 2000;
+              setWatchCue("Following hand", "mirroring your hand", 2000);
+            }
+          } else if (vision.rightHand > 0.34 && now > hands[1].until) {
+            summonHand(1, "open", 2400, 0.36 + vision.rightHandY * 0.44);
+            if (now > vision.gestureUntil) {
+              vision.gestureUntil = now + 2000;
+              setWatchCue("Following hand", "mirroring your hand", 2000);
+            }
           }
         }
 
@@ -3208,19 +3224,23 @@
             lastGestureNoticeAt = now;
             motionHist = [];
 
-            const bothHands = leftTotal > 4200 && rightTotal > 4200;
-            if (bothHands) {
-              summonHand(0, "open", 2900, 0.48);
-              summonHand(1, "open", 2900, 0.48);
-            } else {
-              const sideIdx = leftTotal >= rightTotal ? 0 : 1;
-              summonHand(sideIdx, "open", 2900, sideIdx === 0 ? 0.38 + vision.leftHandY * 0.4 : 0.38 + vision.rightHandY * 0.4);
+            if (ENABLE_HANDS) {
+              const bothHands = leftTotal > 4200 && rightTotal > 4200;
+              if (bothHands) {
+                summonHand(0, "open", 2900, 0.48);
+                summonHand(1, "open", 2900, 0.48);
+              } else {
+                const sideIdx = leftTotal >= rightTotal ? 0 : 1;
+                summonHand(sideIdx, "open", 2900, sideIdx === 0 ? 0.38 + vision.leftHandY * 0.4 : 0.38 + vision.rightHandY * 0.4);
+              }
             }
 
-            setWatchCue("Waving back", "waving back", 2800);
+            setWatchCue(ENABLE_HANDS ? "Waving back" : "Winked back", ENABLE_HANDS ? "waving back" : "winked back", 2800);
             maybeTriggerGeminiReaction(
               "wave",
-              "The viewer just waved at you, and you playfully raised your hand to wave and wink back. Greet them with warm, cheeky wit in 1 or 2 brief spoken sentences.",
+              ENABLE_HANDS
+                ? "The viewer just waved at you, and you playfully raised your hand to wave and wink back. Greet them with warm, cheeky wit in 1 or 2 brief spoken sentences."
+                : "The viewer just waved at you, and you playfully winked back. Greet them with warm, cheeky wit in 1 or 2 brief spoken sentences.",
               false
             );
           } else if (flipsY >= 2 && sumVyAbs > 0.40 && sumVyAbs > sumVxAbs * 1.2) {
@@ -4008,27 +4028,29 @@
         pointer.prox = Math.max(0, Math.min(1, 1 - dist / 0.95));
         pointer.active = true;
 
-        // Playful easter egg: wiggling your cursor beside the head summons a waving floating hand!
-        const dx = nx - wigglePrevNx;
-        if (Math.abs(dx) > 0.035) {
-          const dir = dx > 0 ? 1 : -1;
-          const now = Date.now();
-          if (now - wiggleWindowStart > 750) {
-            wiggleWindowStart = now;
-            wiggleFlips = 0;
-          }
-          if (wiggleDir && dir !== wiggleDir) {
-            wiggleFlips++;
-            if (wiggleFlips >= 3 && Math.abs(nx) > 0.22 && now - lastCursorHandAt > 2400) {
-              lastCursorHandAt = now;
+        // Playful easter egg: wiggling your cursor beside the head summons a hand (behind ENABLE_HANDS)
+        if (ENABLE_HANDS) {
+          const dx = nx - wigglePrevNx;
+          if (Math.abs(dx) > 0.035) {
+            const dir = dx > 0 ? 1 : -1;
+            const now = Date.now();
+            if (now - wiggleWindowStart > 750) {
+              wiggleWindowStart = now;
               wiggleFlips = 0;
-              const sideIdx = nx < 0 ? 0 : 1;
-              const pose = Math.random() < 0.72 ? "open" : "chin";
-              summonHand(sideIdx, pose, 2800, Math.max(0.40, Math.min(0.74, (ny + 1) * 0.36 + 0.24)));
             }
+            if (wiggleDir && dir !== wiggleDir) {
+              wiggleFlips++;
+              if (wiggleFlips >= 3 && Math.abs(nx) > 0.22 && now - lastCursorHandAt > 2400) {
+                lastCursorHandAt = now;
+                wiggleFlips = 0;
+                const sideIdx = nx < 0 ? 0 : 1;
+                const pose = Math.random() < 0.72 ? "open" : "chin";
+                summonHand(sideIdx, pose, 2800, Math.max(0.40, Math.min(0.74, (ny + 1) * 0.36 + 0.24)));
+              }
+            }
+            wiggleDir = dir;
+            wigglePrevNx = nx;
           }
-          wiggleDir = dir;
-          wigglePrevNx = nx;
         }
       }
 
