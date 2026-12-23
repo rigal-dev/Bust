@@ -1028,11 +1028,11 @@
       // Anatomically anchored poses: wrist & invisible elbow coordinates relative to Bust's head box
       // so every hand hinges naturally at the elbow with 3D plane foreshortening as it rises & lowers
       const HAND_POSES = {
-        wave:  { wristX: 0.72, wristY: 0.96, elbowX: 0.70, elbowY: 1.54, scaleMul: 0.80, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
-        peace: { wristX: 0.68, wristY: 1.02, elbowX: 0.74, elbowY: 1.56, scaleMul: 0.79, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
-        point: { wristX: 0.64, wristY: 1.04, elbowX: 0.78, elbowY: 1.58, scaleMul: 0.79, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
-        chin:  { wristX: 0.54, wristY: 1.05, elbowX: 0.74, elbowY: 1.58, scaleMul: 0.78, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
-        open:  { wristX: 0.58, wristY: 1.12, elbowX: 0.76, elbowY: 1.62, scaleMul: 0.79, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
+        wave:  { wristX: 0.72, wristY: 1.30, elbowX: 0.72, elbowY: 1.84, scaleMul: 0.80, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
+        peace: { wristX: 0.68, wristY: 1.32, elbowX: 0.74, elbowY: 1.86, scaleMul: 0.79, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
+        point: { wristX: 0.64, wristY: 1.34, elbowX: 0.78, elbowY: 1.86, scaleMul: 0.79, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
+        chin:  { wristX: 0.52, wristY: 1.28, elbowX: 0.74, elbowY: 1.82, scaleMul: 0.78, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
+        open:  { wristX: 0.58, wristY: 1.38, elbowX: 0.76, elbowY: 1.88, scaleMul: 0.79, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
       };
 
       function createHandState(side) {
@@ -1042,8 +1042,8 @@
           pose: "wave",
           pendingPose: null,    // queued next pose once hand lowers cleanly off-frame
           until: 0,             // active burst / cameo expiry timestamp
-          wristX: 0.80,         // smoothed horizontal wrist anchor (in portrait width units)
-          wristY: 0.98,         // smoothed vertical wrist anchor (in portrait height units)
+          wristX: 0.72,         // smoothed horizontal wrist anchor (in portrait width units)
+          wristY: 1.30,         // smoothed vertical wrist anchor (in portrait height units)
           yOffset: 0,           // gentle vertical reach offset from webcam/cursor
           targetYOffset: 0,
           rot: 0,               // subtle natural wrist wag around the forearm axis
@@ -1077,9 +1077,9 @@
         }
         h.until = Math.max(h.until, now + (durationMs || 2800));
         if (typeof yFrac === "number") {
-          h.targetYOffset = Math.max(-0.14, Math.min(0.10, (yFrac - 0.58) * 0.42));
+          h.targetYOffset = Math.max(-0.06, Math.min(0.10, (yFrac - 0.58) * 0.28));
         } else {
-          h.targetYOffset = (Math.random() - 0.5) * 0.06;
+          h.targetYOffset = (Math.random() - 0.5) * 0.05;
         }
       }
 
@@ -1994,8 +1994,8 @@
           }
 
           if (camEnergy > 0.22) {
-            // Subtle vertical reach tracking while keeping the arm anchored to the invisible elbow
-            const reachOff = Math.max(-0.15, Math.min(0.10, (camY - 0.55) * 0.34));
+            // Subtle vertical reach tracking within natural chest-height bounds
+            const reachOff = Math.max(-0.07, Math.min(0.10, (camY - 0.55) * 0.24));
             h.targetYOffset += (reachOff - h.targetYOffset) * 0.28;
           }
 
@@ -2060,13 +2060,13 @@
         const rawDestX = pCenterX + h.side * pWidthPx * h.wristX + rig.headDx * pWidthPx * 0.36 + tiltShiftX;
         const destWristX = Math.max(handW * 0.38, Math.min(sw - handW * 0.38, rawDestX));
         const destWristY = Math.max(
-          handH * 0.64,
-          Math.min(sh + handH * 0.06, pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32 + tiltShiftY)
+          pTopY + pHeightPx * 1.18,
+          Math.min(sh + handH * 0.24, pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32 + tiltShiftY)
         );
 
         // Rest position sits completely past the bottom edge of the frame so fingertips enter/exit cleanly
         const restWristX = destWristX + (elbowX - destWristX) * 0.42;
-        const restWristY = Math.max(destWristY + handH * 0.92, sh + handH * 0.94);
+        const restWristY = Math.max(destWristY + handH * 0.85, sh + handH * 0.94);
 
         // Curved outward swing along the elbow arc as the hand rises & lowers
         const arcBowX = h.side * Math.sin(ease * Math.PI) * pWidthPx * 0.075;
