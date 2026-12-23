@@ -15,7 +15,7 @@ HEX_DIGITS = "0123456789ab"
 CELL_ASPECT = 1.60
 
 
-def convert_portrait(src_path: str, cols: int = 104) -> dict:
+def convert_portrait(src_path: str, cols: int = 168) -> dict:
     img = ImageOps.exif_transpose(Image.open(src_path)).convert("L")
     w, h = img.size
 
@@ -172,7 +172,7 @@ def main():
     ap.add_argument("src", help="Path to source portrait image")
     ap.add_argument("--id", default="01", help="Portrait ID")
     ap.add_argument("--title", default="Portrait 01", help="Portrait title")
-    ap.add_argument("--cols", type=int, default=104, help="Matrix column resolution")
+    ap.add_argument("--cols", type=int, default=168, help="Matrix column resolution")
     ap.add_argument("--out", help="Optional path to write portraits.js")
     ap.add_argument("--preview", help="Optional path to render preview PNG")
     args = ap.parse_args()

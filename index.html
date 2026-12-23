@@ -7,10 +7,11 @@
   <meta name="description" content="Bust — full-viewport living ASCII portrait studies by Richard Galt.">
   <style>
     :root {
-      --paper: #F5F1E9;
-      --ink: #141210;
-      --ink-muted: #6C665D;
-      --accent: #C2492B;
+      --paper: #E9DFCE;
+      --ink: #15120F;
+      --ink-muted: #6E655A;
+      --accent: #B94426;
+      --frame: 36px;
       --mono: "SF Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       --serif: "Iowan Old Style", "Charter", "Palatino Linotype", "Book Antiqua", Georgia, serif;
     }
@@ -33,14 +34,16 @@
       -webkit-user-select: none;
     }
 
+    /* Warm archival gallery frame (~36px on all sides where no code exists) */
     #stage {
       position: fixed;
-      inset: 0;
-      width: 100vw;
-      height: 100vh;
-      height: 100dvh;
+      top: max(var(--frame), env(safe-area-inset-top));
+      right: max(var(--frame), env(safe-area-inset-right));
+      bottom: max(var(--frame), env(safe-area-inset-bottom));
+      left: max(var(--frame), env(safe-area-inset-left));
       overflow: hidden;
       touch-action: none;
+      background-color: var(--paper);
     }
 
     #bust-canvas {
@@ -49,55 +52,49 @@
       height: 100%;
     }
 
-    /* Whisper-quiet museum corner chrome */
+    /* Edition caption sitting quietly inside the bottom 36px frame margin */
     .hud {
       position: fixed;
-      left: max(14px, env(safe-area-inset-left));
-      right: max(14px, env(safe-area-inset-right));
-      bottom: max(14px, env(safe-area-inset-bottom));
+      left: max(var(--frame), env(safe-area-inset-left));
+      right: max(var(--frame), env(safe-area-inset-right));
+      bottom: 0;
+      height: max(var(--frame), env(safe-area-inset-bottom));
+      padding-bottom: max(0px, calc(env(safe-area-inset-bottom) - var(--frame)));
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      pointer-events: none;
       z-index: 10;
-    }
-
-    .chip {
-      pointer-events: auto;
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      padding: 6px 11px;
-      background: rgba(245, 241, 233, 0.88);
-      border: 1px solid rgba(20, 18, 16, 0.14);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
       font-family: var(--mono);
-      font-size: 11px;
+      font-size: 10.5px;
       letter-spacing: 0.06em;
       text-transform: uppercase;
-      color: var(--ink);
-      opacity: 0.62;
-      transition: opacity 0.22s ease, border-color 0.2s ease;
+      color: var(--ink-muted);
     }
 
-    .chip:hover,
-    .chip:focus-within {
+    .hud-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      opacity: 0.72;
+      transition: opacity 0.2s ease;
+    }
+
+    .hud-group:hover,
+    .hud-group:focus-within {
       opacity: 1;
-      border-color: rgba(20, 18, 16, 0.28);
     }
 
     .brand {
       font-family: var(--serif);
-      font-size: 13px;
+      font-size: 12.5px;
       letter-spacing: 0.01em;
       text-transform: none;
       color: var(--ink);
     }
 
     .sep {
-      color: rgba(20, 18, 16, 0.25);
+      color: rgba(21, 18, 15, 0.25);
     }
 
     .counter {
@@ -109,7 +106,7 @@
       appearance: none;
       border: none;
       background: none;
-      padding: 0 2px;
+      padding: 4px 2px;
       margin: 0;
       font: inherit;
       letter-spacing: inherit;
@@ -136,19 +133,22 @@
       display: none;
     }
 
-    /* Subtle full-screen drop overlay when dragging an image in */
+    /* Subtle drop overlay inside the framed plate when dragging an image in */
     .drop-veil {
       position: fixed;
-      inset: 14px;
+      top: max(var(--frame), env(safe-area-inset-top));
+      right: max(var(--frame), env(safe-area-inset-right));
+      bottom: max(var(--frame), env(safe-area-inset-bottom));
+      left: max(var(--frame), env(safe-area-inset-left));
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(245, 241, 233, 0.86);
-      border: 1px dashed rgba(194, 73, 43, 0.65);
+      background: rgba(233, 223, 206, 0.88);
+      border: 1px dashed rgba(185, 68, 38, 0.65);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
       font-family: var(--mono);
-      font-size: 12px;
+      font-size: 11px;
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--accent);
@@ -167,19 +167,19 @@
     }
 
     @media (hover: none) {
-      .chip {
-        opacity: 0.86;
+      .hud-group {
+        opacity: 0.9;
       }
     }
   </style>
 </head>
 <body>
-  <main id="stage" aria-label="Full-viewport living ASCII portrait">
+  <main id="stage" aria-label="Framed full-viewport living ASCII portrait">
     <canvas id="bust-canvas"></canvas>
   </main>
 
-  <div class="hud">
-    <div class="chip">
+  <footer class="hud">
+    <div class="hud-group">
       <span class="brand">Bust</span>
       <span class="sep">/</span>
       <span id="study-label" class="counter">01</span>
@@ -190,10 +190,10 @@
       </span>
     </div>
 
-    <div class="chip">
+    <div class="hud-group">
       <button id="add-btn" class="hud-btn" type="button" title="Drop or select an image to add to this session">+ Add image</button>
     </div>
-  </div>
+  </footer>
 
   <div id="drop-veil" class="drop-veil" aria-hidden="true">Drop portrait image</div>
   <input id="file-input" type="file" accept="image/*" multiple>
@@ -201,6 +201,7 @@
   <script src="portraits.js"></script>
   <script>
     (function () {
+      const stage = document.getElementById("stage");
       const canvas = document.getElementById("bust-canvas");
       const ctx = canvas.getContext("2d");
       const studyLabel = document.getElementById("study-label");
@@ -214,7 +215,9 @@
       const portraits = Array.isArray(window.BUST_PORTRAITS) ? window.BUST_PORTRAITS.slice() : [];
       if (!portraits.length) return;
 
-      // 12-level depth character pools (0 = luminous paper, 11 = thickest dark ink)
+      const PAPER = "#E9DFCE";
+
+      // 12-level depth character pools (0 = luminous warm paper, 11 = thickest dark ink)
       const POOLS = [
         [" "],
         [".", "·", ",", "`", "'"],
@@ -235,16 +238,15 @@
       const CELL_ASPECT = 1.60;
 
       let activeIndex = 0;
-      let vw = window.innerWidth;
-      let vh = window.innerHeight;
+      let sw = 800;
+      let sh = 600;
       let cols = 0;
       let rows = 0;
-      let cellW = 7;
-      let cellH = 11.2;
+      let cellW = 3.5;
+      let cellH = 5.6;
       let tierFonts = ["", "", "", ""];
-      let thickStrokeW = 0.35;
+      let thickStrokeW = 0.24;
 
-      // Per-cell state across the full viewport
       let cells = [];
       let pointer = { x: -999, y: -999, active: false };
       let phase = 0;
@@ -269,10 +271,10 @@
         const pAspect = portrait.aspect || ((pRows * CELL_ASPECT) / pCols);
         const ambient = typeof portrait.ambient === "number" ? portrait.ambient : 11;
 
-        // Float the portrait cleanly in the center of the full viewport,
-        // preserving exact native proportions on both widescreen and mobile portrait
-        const maxPortraitH = vh * (vw < 640 ? 0.68 : 0.78);
-        const maxPortraitW = vw * (vw < 640 ? 0.86 : 0.62);
+        // Float the portrait cleanly in the center of the framed plate,
+        // preserving exact native proportions on desktop and mobile
+        const maxPortraitH = sh * (sw < 560 ? 0.68 : 0.78);
+        const maxPortraitW = sw * (sw < 560 ? 0.86 : 0.64);
 
         let targetH = maxPortraitH;
         let targetW = targetH / pAspect;
@@ -281,8 +283,8 @@
           targetH = targetW * pAspect;
         }
 
-        const pGridW = Math.max(16, Math.round(targetW / cellW));
-        const pGridH = Math.max(16, Math.round(targetH / cellH));
+        const pGridW = Math.max(24, Math.round(targetW / cellW));
+        const pGridH = Math.max(24, Math.round(targetH / cellH));
         const ox = Math.floor((cols - pGridW) / 2);
         const oy = Math.floor((rows - pGridH) / 2);
 
@@ -307,37 +309,101 @@
         return levels;
       }
 
+      function drawSingleCell(c, tier) {
+        if (c.lvl === 0) return;
+        const ch = POOLS[c.lvl][c.idx];
+        const baseAlpha = 0.14 + Math.pow(c.lvl / 11, 0.86) * 0.86;
+        const alpha = Math.max(0.10, Math.min(1, baseAlpha + c.jitter));
+        const px = (c.x + 0.5) * cellW;
+        const py = (c.y + 0.5) * cellH;
+
+        const color = c.spark > 0
+          ? `rgba(185, 68, 38, ${Math.min(1, alpha * 0.96).toFixed(3)})`
+          : `rgba(21, 18, 15, ${alpha.toFixed(3)})`;
+
+        ctx.fillStyle = color;
+        ctx.fillText(ch, px, py);
+
+        if (tier === 3 && c.lvl >= 10) {
+          ctx.strokeStyle = color;
+          ctx.strokeText(ch, px, py);
+        }
+      }
+
+      function drawAll() {
+        ctx.fillStyle = PAPER;
+        ctx.fillRect(0, 0, sw, sh);
+
+        for (let tier = 0; tier < 4; tier++) {
+          ctx.font = tierFonts[tier];
+          if (tier === 3) ctx.lineWidth = thickStrokeW;
+
+          for (let i = 0; i < cells.length; i++) {
+            const c = cells[i];
+            if (c.lvl === 0 || TIER_FOR_LVL[c.lvl] !== tier) continue;
+            drawSingleCell(c, tier);
+          }
+        }
+      }
+
+      function drawDirty(dirty) {
+        if (!dirty.length) return;
+
+        // Clear only the updated cells' rects in warm paper tone
+        ctx.fillStyle = PAPER;
+        for (let i = 0; i < dirty.length; i++) {
+          const c = dirty[i];
+          ctx.fillRect(c.x * cellW, c.y * cellH, cellW, cellH);
+        }
+
+        // Redraw updated cells batched by font tier
+        for (let tier = 0; tier < 4; tier++) {
+          let fontSet = false;
+          for (let i = 0; i < dirty.length; i++) {
+            const c = dirty[i];
+            if (c.lvl === 0 || TIER_FOR_LVL[c.lvl] !== tier) continue;
+            if (!fontSet) {
+              ctx.font = tierFonts[tier];
+              if (tier === 3) ctx.lineWidth = thickStrokeW;
+              fontSet = true;
+            }
+            drawSingleCell(c, tier);
+          }
+        }
+      }
+
       function rebuildGrid(keepMorph) {
-        vw = Math.max(240, window.innerWidth);
-        vh = Math.max(240, window.innerHeight);
+        const rect = stage.getBoundingClientRect();
+        sw = Math.max(160, Math.round(rect.width || (window.innerWidth - 72)));
+        sh = Math.max(160, Math.round(rect.height || (window.innerHeight - 72)));
 
-        // Adaptive fine character pitch: dense and crisp across phones and large monitors
-        const targetCellW = vw < 520 ? 5.2 : (vw < 1024 ? 6.2 : 7.0);
-        cols = Math.ceil(vw / targetCellW);
-        cellW = vw / cols;
+        // 50% smaller micro-type pitch across phones, laptops, and large monitors
+        const targetCellW = sw < 520 ? 2.6 : (sw < 1024 ? 3.1 : 3.5);
+        cols = Math.ceil(sw / targetCellW);
+        cellW = sw / cols;
         cellH = cellW * CELL_ASPECT;
-        rows = Math.ceil(vh / cellH);
+        rows = Math.ceil(sh / cellH);
 
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-        canvas.width = Math.round(vw * dpr);
-        canvas.height = Math.round(vh * dpr);
-        canvas.style.width = vw + "px";
-        canvas.style.height = vh + "px";
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.width = Math.round(sw * dpr);
+        canvas.height = Math.round(sh * dpr);
+        canvas.style.width = sw + "px";
+        canvas.style.height = sh + "px";
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.lineJoin = "round";
 
-        const basePx = Math.max(5.5, cellH * 0.94);
+        const basePx = Math.max(3.4, cellH * 0.94);
         const mono = `"SF Mono", "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace`;
         tierFonts = [
-          `300 ${(basePx * 0.90).toFixed(2)}px ${mono}`,
-          `500 ${(basePx * 0.96).toFixed(2)}px ${mono}`,
-          `700 ${(basePx * 1.03).toFixed(2)}px ${mono}`,
-          `800 ${(basePx * 1.10).toFixed(2)}px ${mono}`
+          `300 ${(basePx * 0.88).toFixed(2)}px ${mono}`,
+          `500 ${(basePx * 0.93).toFixed(2)}px ${mono}`,
+          `700 ${(basePx * 0.98).toFixed(2)}px ${mono}`,
+          `800 ${(basePx * 1.03).toFixed(2)}px ${mono}`
         ];
-        thickStrokeW = Math.max(0.28, basePx * 0.042);
+        thickStrokeW = Math.max(0.20, basePx * 0.044);
 
         const targetLevels = computeLevelMap(portraits[activeIndex]);
         const total = cols * rows;
@@ -366,78 +432,44 @@
           }
         }
 
-        draw();
-      }
-
-      function draw() {
-        ctx.fillStyle = "#F5F1E9";
-        ctx.fillRect(0, 0, vw, vh);
-
-        // Batch by font tier to minimize canvas font switches and stay 60fps smooth
-        for (let tier = 0; tier < 4; tier++) {
-          ctx.font = tierFonts[tier];
-          const addThickness = tier === 3;
-          if (addThickness) {
-            ctx.lineWidth = thickStrokeW;
-          }
-
-          for (let i = 0; i < cells.length; i++) {
-            const c = cells[i];
-            if (c.lvl === 0 || TIER_FOR_LVL[c.lvl] !== tier) continue;
-
-            const ch = POOLS[c.lvl][c.idx];
-            // Deeper optical contrast ramp: delicate light highlights -> rich dark thick shadows
-            const baseAlpha = 0.14 + Math.pow(c.lvl / 11, 0.86) * 0.86;
-            const alpha = Math.max(0.10, Math.min(1, baseAlpha + c.jitter));
-            const px = (c.x + 0.5) * cellW;
-            const py = (c.y + 0.5) * cellH;
-
-            let color;
-            if (c.spark > 0) {
-              color = `rgba(194, 73, 43, ${Math.min(1, alpha * 0.96).toFixed(3)})`;
-            } else {
-              color = `rgba(18, 16, 14, ${alpha.toFixed(3)})`;
-            }
-
-            ctx.fillStyle = color;
-            ctx.fillText(ch, px, py);
-
-            // Micro-stroke deepest levels (10-11) for genuine bold letterpress thickness & depth
-            if (addThickness && c.lvl >= 10) {
-              ctx.strokeStyle = color;
-              ctx.strokeText(ch, px, py);
-            }
-          }
-        }
+        drawAll();
       }
 
       function tick() {
         if (!visible || reducedMotion) return;
         phase += 0.13;
 
+        const dirty = [];
         for (let i = 0; i < cells.length; i++) {
           const c = cells[i];
-          if (c.spark > 0) c.spark--;
+          let changed = false;
+
+          if (c.spark > 0) {
+            c.spark--;
+            if (c.spark === 0) changed = true;
+          }
 
           // Smooth cascade morph when switching between portraits
           if (c.lvl !== c.targetLvl) {
-            if (Math.random() < 0.32) {
+            if (Math.random() < 0.34) {
               c.lvl += c.targetLvl > c.lvl ? 1 : -1;
               const pool = POOLS[c.lvl];
               c.idx = Math.floor(Math.random() * pool.length);
+              changed = true;
             }
+            if (changed) dirty.push(c);
             continue;
           }
 
-          // Slow drifting wave across the full-viewport field
-          const wave = 0.5 + 0.5 * Math.sin(c.x * 0.085 + c.y * 0.065 - phase);
-          let flipChance = 0.020 + wave * 0.044;
+          // Slow diagonal wave across the framed ASCII plate
+          const wave = 0.5 + 0.5 * Math.sin(c.x * 0.055 + c.y * 0.045 - phase);
+          let flipChance = 0.016 + wave * 0.036;
 
           if (pointer.active) {
             const dx = c.x - pointer.x;
             const dy = c.y - pointer.y;
-            if (dx * dx + dy * dy < 68) {
-              flipChance = 0.34;
+            if (dx * dx + dy * dy < 160) {
+              flipChance = 0.30;
             }
           }
 
@@ -445,13 +477,16 @@
             const pool = POOLS[c.lvl];
             c.idx = (c.idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
             c.jitter = (Math.random() - 0.5) * (c.lvl >= 9 ? 0.06 : 0.12);
-            if (c.lvl >= 6 && Math.random() < 0.0055) {
+            if (c.lvl >= 6 && Math.random() < 0.0045) {
               c.spark = 2 + Math.floor(Math.random() * 3);
             }
+            changed = true;
           }
+
+          if (changed) dirty.push(c);
         }
 
-        draw();
+        drawDirty(dirty);
       }
 
       function showPortrait(index) {
@@ -468,7 +503,7 @@
         }
       }
 
-      // Client-side image-to-ASCII quantizer (matches scripts/add_portrait.py for instant live additions)
+      // Client-side image-to-ASCII quantizer (matches scripts/add_portrait.py at 168 cols)
       function ingestImageFile(file) {
         return new Promise((resolve, reject) => {
           const reader = new FileReader();
@@ -477,9 +512,9 @@
             const img = new Image();
             img.onerror = reject;
             img.onload = () => {
-              const pCols = 104;
+              const pCols = 168;
               const aspect = img.naturalHeight / img.naturalWidth;
-              const pRows = Math.max(24, Math.round((pCols / CELL_ASPECT) * aspect));
+              const pRows = Math.max(32, Math.round((pCols / CELL_ASPECT) * aspect));
 
               const off = document.createElement("canvas");
               off.width = pCols;
@@ -488,7 +523,6 @@
               octx.drawImage(img, 0, 0, pCols, pRows);
               const px = octx.getImageData(0, 0, pCols, pRows).data;
 
-              // Detect dark studio backdrop vs light backdrop from border median
               const border = [];
               for (let x = 0; x < pCols; x++) {
                 const idx = x * 4;
@@ -507,16 +541,15 @@
                   const idx = (y * pCols + x) * 4;
                   let lum = 0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2];
 
-                  // Soft edge blend into deep dark ambient surround so head floats cleanly
                   let fade = 0;
                   if (ny > 0.84) fade = Math.max(fade, Math.pow((ny - 0.84) / 0.16, 2));
                   if (nx < 0.07) fade = Math.max(fade, Math.pow((0.07 - nx) / 0.07, 2));
                   else if (nx > 0.93) fade = Math.max(fade, Math.pow((nx - 0.93) / 0.07, 2));
                   if (ny < 0.06) fade = Math.max(fade, Math.pow((0.06 - ny) / 0.06, 2));
+
                   if (darkBg) {
                     lum = lum * (1 - fade);
                   } else {
-                    // For bright-background photos, blend outer ellipse gently into dark surround
                     const ell = Math.hypot((nx - 0.5) / 0.44, (ny - 0.48) / 0.46);
                     if (ell > 0.86) {
                       const t = Math.min(1, (ell - 0.86) / 0.22);
@@ -574,8 +607,9 @@
       });
 
       canvas.addEventListener("pointermove", (e) => {
-        pointer.x = e.clientX / cellW;
-        pointer.y = e.clientY / cellH;
+        const rect = canvas.getBoundingClientRect();
+        pointer.x = (e.clientX - rect.left) / cellW;
+        pointer.y = (e.clientY - rect.top) / cellH;
         pointer.active = true;
       });
 
@@ -595,7 +629,6 @@
         pointer.active = false;
       });
 
-      // Controls & keyboard
       prevBtn.addEventListener("click", () => showPortrait(activeIndex - 1));
       nextBtn.addEventListener("click", () => showPortrait(activeIndex + 1));
       addBtn.addEventListener("click", () => fileInput.click());
