@@ -1,0 +1,17 @@
+name = "bust"
+main = "worker/src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGIN = "https://rigal-dev.github.io"
+DAILY_LIMIT = "250"
+IP_HOURLY_LIMIT = "15"
+# Optional: pin a specific Gemini model ID
+# GEMINI_MODEL = "gemini-2.5-flash"
+
+# Optional (recommended for strict cross-region daily caps):
+# 1. Run: npx wrangler kv namespace create BUST_KV
+# 2. Uncomment below and paste the returned namespace ID:
+# [[kv_namespaces]]
+# binding = "BUST_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
