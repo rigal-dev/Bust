@@ -972,11 +972,12 @@
       function createHandState(side) {
         return {
           side,                 // -1 = viewer left (Bust's right arm), +1 = viewer right (Bust's left arm)
-          appear: 0,            // 0 = lowered in dark void, 1 = raised along forearm arc
+          appear: 0,            // 0 = fully below bottom frame edge, 1 = raised into pose
           pose: "wave",
+          pendingPose: null,    // queued next pose once hand lowers cleanly off-frame
           until: 0,             // active burst / cameo expiry timestamp
-          wristX: 0.76,         // smoothed horizontal wrist anchor (in portrait width units)
-          wristY: 1.04,         // smoothed vertical wrist anchor (in portrait height units)
+          wristX: 0.80,         // smoothed horizontal wrist anchor (in portrait width units)
+          wristY: 0.98,         // smoothed vertical wrist anchor (in portrait height units)
           yOffset: 0,           // gentle vertical reach offset from webcam/cursor
           targetYOffset: 0,
           rot: 0,               // subtle natural wrist wag around the forearm axis
@@ -996,10 +997,18 @@
         if (!h) return;
         const now = Date.now();
         const nextPose = HAND_POSES[pose] ? pose : "wave";
-        if (nextPose !== h.pose && h.appear > 0.25) {
-          h.appear = Math.min(h.appear, 0.32);
+        if (nextPose !== h.pose && h.appear > 0.04) {
+          // Let the hand lower cleanly past the bottom edge before rising in the new gesture
+          h.pendingPose = nextPose;
+        } else {
+          h.pose = nextPose;
+          h.pendingPose = null;
+          if (h.appear <= 0.01) {
+            const sp = HAND_POSES[nextPose];
+            h.wristX = sp.wristX;
+            h.wristY = sp.wristY;
+          }
         }
-        h.pose = nextPose;
         h.until = Math.max(h.until, now + (durationMs || 2800));
         if (typeof yFrac === "number") {
           h.targetYOffset = Math.max(-0.14, Math.min(0.10, (yFrac - 0.58) * 0.42));
@@ -1859,7 +1868,6 @@
           nextIdleHandAt = now + 13500 + Math.random() * 9500;
         }
 
-        const appearSmooth = Math.min(1, dt * 4.2);
         const poseSmooth = Math.min(1, dt * 6.5);
 
         for (let i = 0; i < 2; i++) {
@@ -1869,9 +1877,23 @@
           const burstActive = now < h.until;
 
           const wantVisible = burstActive || camEnergy > 0.22;
-          const targetAppear = wantVisible ? Math.min(1, Math.max(burstActive ? 1 : 0, camEnergy * 1.15)) : 0;
-          h.appear += (targetAppear - h.appear) * appearSmooth;
-          if (h.appear < 0.004 && !wantVisible) h.appear = 0;
+          // If a new pose is queued while visible, lower cleanly past the bottom edge first
+          const targetAppear = (wantVisible && !h.pendingPose) ? 1 : 0;
+          const speed = targetAppear > h.appear ? 1.85 : 1.55;
+          if (h.appear < targetAppear) {
+            h.appear = Math.min(targetAppear, h.appear + dt * speed);
+          } else if (h.appear > targetAppear) {
+            h.appear = Math.max(targetAppear, h.appear - dt * speed);
+          }
+
+          // Swap to queued pose cleanly while completely below the bottom frame edge
+          if (h.pendingPose && h.appear <= 0.001) {
+            h.pose = h.pendingPose;
+            h.pendingPose = null;
+            const nextSpec = HAND_POSES[h.pose] || HAND_POSES.wave;
+            h.wristX = nextSpec.wristX;
+            h.wristY = nextSpec.wristY;
+          }
 
           if (camEnergy > 0.22) {
             // Subtle vertical reach tracking while keeping the arm anchored to the invisible elbow
@@ -1916,19 +1938,24 @@
 
         // Raised wrist destination in body-relative coordinates
         const bobPx = Math.sin(animTime * 1.95 + h.wagPhase) * 2.6;
-        const destWristX = pCenterX + h.side * pWidthPx * h.wristX + rig.headDx * pWidthPx * 0.36;
-        const destWristY = pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32;
+        const rawDestX = pCenterX + h.side * pWidthPx * h.wristX + rig.headDx * pWidthPx * 0.36;
+        const destWristX = Math.max(handW * 0.38, Math.min(sw - handW * 0.38, rawDestX));
+        const destWristY = Math.max(
+          handH * 0.64,
+          Math.min(sh + handH * 0.06, pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32)
+        );
 
-        // Emerge & lower along the physical forearm arc toward the invisible elbow
-        const lift = 1 - h.appear;
-        const rawWristX = destWristX + (elbowX - destWristX) * lift * 0.36;
-        const rawWristY = destWristY + (elbowY - destWristY) * lift * 0.44;
+        // Rest position sits completely past the bottom edge of the frame so fingertips enter/exit cleanly
+        const restWristX = destWristX + (elbowX - destWristX) * 0.42;
+        const restWristY = Math.max(destWristY + handH * 0.92, sh + handH * 0.94);
 
-        const pivotX = Math.max(handW * 0.38, Math.min(sw - handW * 0.38, rawWristX));
-        const pivotY = Math.max(handH * 0.64, Math.min(sh + handH * 0.06, rawWristY));
+        // Smoothstep arm travel between off-frame rest (0) and raised gesture (1) — zero opacity fade!
+        const ease = h.appear * h.appear * (3 - 2 * h.appear);
+        const pivotX = restWristX + (destWristX - restWristX) * ease;
+        const pivotY = restWristY + (destWristY - restWristY) * ease;
 
-        // Align the photograph's natural forearm axis directly to the invisible elbow -> wrist vector
-        const armAngle = Math.atan2(pivotX - elbowX, Math.max(18, elbowY - pivotY));
+        // Stable anatomical forearm angle computed from invisible elbow -> raised wrist destination
+        const armAngle = Math.atan2(destWristX - elbowX, Math.max(18, elbowY - destWristY));
         const flipX = (h.side !== parsedHand.naturalSide);
         const photoWristAngle = flipX ? -parsedHand.baseWristRad : parsedHand.baseWristRad;
         const totalRot = (armAngle - photoWristAngle) + h.rot;
@@ -1953,6 +1980,12 @@
           if (wx > maxX) maxX = wx;
           if (wy < minY) minY = wy;
           if (wy > maxY) maxY = wy;
+        }
+
+        // Completely outside the stage bounds — skip rendering once fingertips clear the bottom edge
+        if (minY >= sh || maxY <= 0 || minX >= sw || maxX <= 0) {
+          h.geom = null;
+          return null;
         }
 
         const box = {
@@ -2000,16 +2033,9 @@
 
         const ix = Math.max(0, Math.min(ph.cols - 1, Math.floor(nx * ph.cols)));
         const iy = Math.max(0, Math.min(ph.rows - 1, Math.floor(ny * ph.rows)));
-        let rawLvl = ph.buf[iy * ph.cols + ix];
+        const rawLvl = ph.buf[iy * ph.cols + ix];
 
         if (rawLvl >= ambient) return ambient;
-
-        // Smooth organic emergence & dissolve into the surrounding dark code void
-        if (h.appear < 0.995) {
-          rawLvl = Math.round(ambient - (ambient - rawLvl) * h.appear);
-        }
-        if (rawLvl >= ambient) return ambient;
-
         return applyDepthTone(rawLvl, ambient);
       }
 
@@ -2109,7 +2135,7 @@
         const activeBoxes = [];
         for (let i = 0; i < 2; i++) {
           const h = hands[i];
-          const isVisible = h.appear > 0.015;
+          const isVisible = h.appear > 0.001;
           const currBox = isVisible ? prepareHandGeom(h) : null;
           const prevBox = h.prevBox;
           if (currBox) activeBoxes.push(currBox);
