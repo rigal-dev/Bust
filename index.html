@@ -928,6 +928,20 @@
         gestureUntil: 0
       };
 
+      // Light mobile accelerometer / gyroscope tilt parallax state
+      const tilt = {
+        active: false,
+        enabled: false,
+        rawX: 0,       // normalized -1..+1 left/right tilt
+        rawY: 0,       // normalized -1..+1 forward/back tilt
+        x: 0,          // smoothly filtered left/right tilt
+        y: 0,          // smoothly filtered forward/back tilt
+        jostleX: 0,    // subtle inertial sway from gentle movement
+        jostleY: 0,
+        baseGamma: null,
+        baseBeta: null
+      };
+
       // ── Playful Floating Photographic Chiaroscuro ASCII Hands ──────────────
       const RAW_HANDS = (window.BUST_HANDS && typeof window.BUST_HANDS === "object") ? window.BUST_HANDS : {};
       const parsedHandCache = {};
@@ -962,11 +976,11 @@
       // Anatomically anchored poses: wrist & invisible elbow coordinates relative to Bust's head box
       // so every hand emerges naturally along a forearm arc connected to the invisible shoulders & torso
       const HAND_POSES = {
-        wave:  { wristX: 0.80, wristY: 0.98, elbowX: 0.70, elbowY: 1.54, scaleMul: 0.76, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
-        peace: { wristX: 0.68, wristY: 1.04, elbowX: 0.74, elbowY: 1.56, scaleMul: 0.75, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
-        point: { wristX: 0.64, wristY: 1.06, elbowX: 0.78, elbowY: 1.58, scaleMul: 0.75, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
-        chin:  { wristX: 0.42, wristY: 1.08, elbowX: 0.74, elbowY: 1.58, scaleMul: 0.74, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
-        open:  { wristX: 0.60, wristY: 1.15, elbowX: 0.76, elbowY: 1.62, scaleMul: 0.75, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
+        wave:  { wristX: 0.80, wristY: 0.98, elbowX: 0.70, elbowY: 1.54, scaleMul: 0.80, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
+        peace: { wristX: 0.68, wristY: 1.04, elbowX: 0.74, elbowY: 1.56, scaleMul: 0.79, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
+        point: { wristX: 0.64, wristY: 1.06, elbowX: 0.78, elbowY: 1.58, scaleMul: 0.79, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
+        chin:  { wristX: 0.42, wristY: 1.08, elbowX: 0.74, elbowY: 1.58, scaleMul: 0.78, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
+        open:  { wristX: 0.60, wristY: 1.15, elbowX: 0.76, elbowY: 1.62, scaleMul: 0.79, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
       };
 
       function createHandState(side) {
@@ -1684,6 +1698,26 @@
           }
         }
 
+        // Light mobile accelerometer / gyroscope parallax (gentle 3D shadowbox feel)
+        if (tilt.active) {
+          const tiltSmooth = Math.min(1, dt * 6.0);
+          tilt.x += (tilt.rawX - tilt.x) * tiltSmooth;
+          tilt.y += (tilt.rawY - tilt.y) * tiltSmooth;
+          const jostleDecay = Math.max(0, 1 - dt * 7.5);
+          tilt.jostleX *= jostleDecay;
+          tilt.jostleY *= jostleDecay;
+
+          const tiltWeight = vision.active ? 0.35 : 1.0;
+          const tx = tilt.x + tilt.jostleX * 0.45;
+          const ty = tilt.y + tilt.jostleY * 0.45;
+          tGazeX += tx * 0.016 * tiltWeight;
+          tGazeY += ty * 0.010 * tiltWeight;
+          tDx += tx * 0.026 * tiltWeight;
+          tDy += ty * 0.018 * tiltWeight;
+          tTilt += tx * 0.048 * tiltWeight;
+          tZ += (-ty * 0.24) * tiltWeight;
+        }
+
         // Layer live webcam watching & playful mimicry cleanly on top of any state
         if (vision.active) {
           const trackWeight = headMode === "thinking" ? 0.35 : 1.0;
@@ -1928,21 +1962,25 @@
         const pCenterX = (pBox.ox + pBox.w * 0.5) * cellW;
         const pTopY = pBox.oy * cellH;
 
-        // Real adult human hand-to-face proportion (~74–76% of portrait height including fading wrist)
-        const handH = Math.max(108, pHeightPx * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16));
+        // Real adult human hand-to-face proportion (~78–80% of portrait height including fading wrist)
+        const handH = Math.max(114, pHeightPx * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16));
         const handW = handH / parsedHand.aspect;
 
+        // Subtle extra foreground parallax on mobile tilt so hands float cleanly ahead of the face
+        const tiltShiftX = tilt.active ? (tilt.x + tilt.jostleX * 0.45) * pWidthPx * 0.036 : 0;
+        const tiltShiftY = tilt.active ? (tilt.y + tilt.jostleY * 0.45) * pHeightPx * 0.024 : 0;
+
         // Invisible elbow joint below Bust's shoulder, coupled subtly to torso/head motion
-        const elbowX = pCenterX + h.side * pWidthPx * spec.elbowX + rig.headDx * pWidthPx * 0.24;
-        const elbowY = pTopY + pHeightPx * spec.elbowY + rig.headDy * pHeightPx * 0.20;
+        const elbowX = pCenterX + h.side * pWidthPx * spec.elbowX + rig.headDx * pWidthPx * 0.24 + tiltShiftX * 0.45;
+        const elbowY = pTopY + pHeightPx * spec.elbowY + rig.headDy * pHeightPx * 0.20 + tiltShiftY * 0.45;
 
         // Raised wrist destination in body-relative coordinates
         const bobPx = Math.sin(animTime * 1.95 + h.wagPhase) * 2.6;
-        const rawDestX = pCenterX + h.side * pWidthPx * h.wristX + rig.headDx * pWidthPx * 0.36;
+        const rawDestX = pCenterX + h.side * pWidthPx * h.wristX + rig.headDx * pWidthPx * 0.36 + tiltShiftX;
         const destWristX = Math.max(handW * 0.38, Math.min(sw - handW * 0.38, rawDestX));
         const destWristY = Math.max(
           handH * 0.64,
-          Math.min(sh + handH * 0.06, pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32)
+          Math.min(sh + handH * 0.06, pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32 + tiltShiftY)
         );
 
         // Rest position sits completely past the bottom edge of the frame so fingertips enter/exit cleanly
@@ -1989,10 +2027,10 @@
         }
 
         const box = {
-          x0: Math.max(0, Math.floor(minX / cellW)),
-          y0: Math.max(0, Math.floor(minY / cellH)),
-          x1: Math.min(cols - 1, Math.ceil(maxX / cellW)),
-          y1: Math.min(rows - 1, Math.ceil(maxY / cellH))
+          x0: Math.max(0, Math.floor(minX / cellW) - 1),
+          y0: Math.max(0, Math.floor(minY / cellH) - 1),
+          x1: Math.min(cols - 1, Math.ceil(maxX / cellW) + 1),
+          y1: Math.min(rows - 1, Math.ceil(maxY / cellH) + 1)
         };
 
         h.geom = {
@@ -2010,7 +2048,7 @@
         return box;
       }
 
-      function sampleHandCell(h, gx, gy, ambient) {
+      function sampleHandRaw(h, gx, gy, ambient) {
         const g = h.geom;
         if (!g) return ambient;
         const ph = g.parsedHand;
@@ -2033,10 +2071,22 @@
 
         const ix = Math.max(0, Math.min(ph.cols - 1, Math.floor(nx * ph.cols)));
         const iy = Math.max(0, Math.min(ph.rows - 1, Math.floor(ny * ph.rows)));
-        const rawLvl = ph.buf[iy * ph.cols + ix];
+        return ph.buf[iy * ph.cols + ix];
+      }
 
+      function sampleHandCell(h, gx, gy, ambient) {
+        const rawLvl = sampleHandRaw(h, gx, gy, ambient);
         if (rawLvl >= ambient) return ambient;
         return applyDepthTone(rawLvl, ambient);
+      }
+
+      function isNearHandEdge(h, gx, gy, ambient) {
+        return (
+          sampleHandRaw(h, gx - 1, gy, ambient) < 9 ||
+          sampleHandRaw(h, gx + 1, gy, ambient) < 9 ||
+          sampleHandRaw(h, gx, gy - 1, ambient) < 9 ||
+          sampleHandRaw(h, gx, gy + 1, ambient) < 9
+        );
       }
 
       let blinkProgressForSampler = 0;
@@ -2157,17 +2207,28 @@
               const c = cells[rowOff + x];
               let changed = false;
 
+              const inFace = inFaceY && x >= pBox.x0 && x <= pBox.x1;
               let baseLvl = parsed.ambient;
-              if (inFaceY && x >= pBox.x0 && x <= pBox.x1) {
+              if (inFace) {
                 baseLvl = c.lvl; // already freshly sampled in step 1
               }
 
+              const inCurr = inCurrY && x >= currBox.x0 && x <= currBox.x1;
               let handLvl = parsed.ambient;
-              if (inCurrY && x >= currBox.x0 && x <= currBox.x1) {
+              if (inCurr) {
                 handLvl = sampleHandCell(h, x, y, parsed.ambient);
               }
 
-              const newLvl = handLvl < baseLvl ? handLvl : baseLvl;
+              // Foreground hand cleanly occludes the face behind it; where bordering lit face
+              // skin (baseLvl <= 8), draw a light 1-cell hairline contour so the hand stands out
+              let newLvl;
+              if (handLvl < 10) {
+                newLvl = handLvl;
+              } else if (inCurr && inFace && baseLvl <= 8 && isNearHandEdge(h, x, y, parsed.ambient)) {
+                newLvl = Math.min(8, Math.max(baseLvl + 3, 6));
+              } else {
+                newLvl = handLvl < baseLvl ? handLvl : baseLvl;
+              }
               if (newLvl !== c.lvl) {
                 c.lvl = newLvl;
                 const pool = POOLS[newLvl];
@@ -3867,6 +3928,86 @@
         pointer.active = false;
         pointer.prox = 0;
       });
+
+      // Light mobile accelerometer / gyroscope parallax (touch devices only)
+      const isMobileTouch = !reducedMotion &&
+        ("ontouchstart" in window || navigator.maxTouchPoints > 0) &&
+        typeof window.DeviceOrientationEvent !== "undefined";
+
+      function enableMobileMotion() {
+        if (tilt.enabled) return;
+        tilt.enabled = true;
+
+        window.addEventListener("deviceorientation", (e) => {
+          if (e.gamma == null || e.beta == null) return;
+          const angle = (screen.orientation && typeof screen.orientation.angle === "number")
+            ? screen.orientation.angle
+            : (typeof window.orientation === "number" ? window.orientation : 0);
+
+          let sx = e.gamma;
+          let sy = e.beta;
+          if (angle === 90) {
+            sx = e.beta;
+            sy = -e.gamma;
+          } else if (angle === -90 || angle === 270) {
+            sx = -e.beta;
+            sy = e.gamma;
+          } else if (angle === 180) {
+            sx = -e.gamma;
+            sy = -e.beta;
+          }
+
+          if (tilt.baseGamma === null || tilt.baseBeta === null) {
+            tilt.baseGamma = sx;
+            tilt.baseBeta = sy;
+          } else {
+            // Gently adapt resting angle to however the user naturally holds their phone
+            tilt.baseGamma += (sx - tilt.baseGamma) * 0.006;
+            tilt.baseBeta += (sy - tilt.baseBeta) * 0.006;
+          }
+
+          tilt.rawX = Math.max(-1, Math.min(1, (sx - tilt.baseGamma) / 22));
+          tilt.rawY = Math.max(-1, Math.min(1, (sy - tilt.baseBeta) / 20));
+          tilt.active = true;
+        }, { passive: true });
+
+        if (typeof window.DeviceMotionEvent !== "undefined") {
+          window.addEventListener("devicemotion", (e) => {
+            const acc = e.acceleration;
+            if (!acc || (acc.x == null && acc.y == null)) return;
+            const ax = Math.max(-0.45, Math.min(0.45, (acc.x || 0) * 0.08));
+            const ay = Math.max(-0.45, Math.min(0.45, -(acc.y || 0) * 0.08));
+            if (Math.abs(ax) > 0.025) tilt.jostleX = Math.max(-0.5, Math.min(0.5, tilt.jostleX + ax));
+            if (Math.abs(ay) > 0.025) tilt.jostleY = Math.max(-0.5, Math.min(0.5, tilt.jostleY + ay));
+          }, { passive: true });
+        }
+
+        window.addEventListener("orientationchange", () => {
+          tilt.baseGamma = null;
+          tilt.baseBeta = null;
+        });
+      }
+
+      if (isMobileTouch) {
+        if (typeof window.DeviceOrientationEvent.requestPermission === "function") {
+          const requestOnce = () => {
+            window.removeEventListener("touchend", requestOnce);
+            window.removeEventListener("pointerdown", requestOnce);
+            try {
+              window.DeviceOrientationEvent.requestPermission().then((res) => {
+                if (res === "granted") enableMobileMotion();
+              }).catch(() => {});
+              if (window.DeviceMotionEvent && typeof window.DeviceMotionEvent.requestPermission === "function") {
+                window.DeviceMotionEvent.requestPermission().catch(() => {});
+              }
+            } catch (_) {}
+          };
+          window.addEventListener("touchend", requestOnce, { passive: true });
+          window.addEventListener("pointerdown", requestOnce, { passive: true });
+        } else {
+          enableMobileMotion();
+        }
+      }
 
       // Scroll wheel / trackpad gently moves the head forward toward the frame or back into the void
       stage.addEventListener("wheel", (e) => {
