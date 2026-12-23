@@ -567,7 +567,11 @@
       if (!portraits.length) return;
 
       const PAPER = "#E9DFCE";
+      // Paste your deployed Cloudflare Worker URL here (see worker/README.md)
+      // so casual visitors can talk to Bust with no API key required:
+      const PROXY_URL = "";
       const STORAGE_KEY = "bust_gemini_api_key";
+      const PROXY_STORAGE_KEY = "bust_proxy_url";
       const MODEL_STORAGE_KEY = "bust_gemini_model";
       const GEMINI_MODELS = [
         "gemini-2.5-flash",
@@ -575,6 +579,14 @@
         "gemini-3.8-flash",
         "gemini-helium"
       ];
+
+      // Allow testing a Worker URL via ?proxy=https://... query param
+      try {
+        const qp = new URLSearchParams(window.location.search).get("proxy");
+        if (qp && /^https?:\/\//i.test(qp)) {
+          localStorage.setItem(PROXY_STORAGE_KEY, qp.replace(/\/+$/, ""));
+        }
+      } catch (_) {}
 
       const SYSTEM_INSTRUCTION =
         "You are Bust, a living monochrome ASCII portrait head floating in a warm framed void. " +
@@ -692,8 +704,17 @@
       let voiceEnabled = true;
       let conversation = [];
 
+      function getProxyUrl() {
+        if (PROXY_URL && PROXY_URL.trim()) return PROXY_URL.trim().replace(/\/+$/, "");
+        try { return (localStorage.getItem(PROXY_STORAGE_KEY) || "").trim().replace(/\/+$/, ""); } catch (_) { return ""; }
+      }
+
       function getApiKey() {
         try { return (localStorage.getItem(STORAGE_KEY) || "").trim(); } catch (_) { return ""; }
+      }
+
+      function hasAiBackend() {
+        return Boolean(getApiKey() || getProxyUrl());
       }
 
       function setApiKey(val) {
@@ -706,8 +727,13 @@
 
       function syncKeyIndicator() {
         const hasKey = Boolean(getApiKey());
-        keyDot.classList.toggle("is-ok", hasKey);
-        keyBtn.title = hasKey ? "Gemini API key saved (click to edit)" : "Add Gemini API key to talk";
+        const hasProxy = Boolean(getProxyUrl());
+        keyDot.classList.toggle("is-ok", hasKey || hasProxy);
+        keyBtn.title = hasKey
+          ? "Using your personal Gemini API key (click to edit)"
+          : hasProxy
+            ? "Shared Gemini mode active — click to optionally use your own key"
+            : "Add Gemini API key to talk";
       }
 
       function syncVoiceIndicator() {
@@ -1354,7 +1380,7 @@
 
       function maybeTriggerGeminiReaction(gestureLabel, promptHint, force) {
         const now = Date.now();
-        if (!getApiKey()) return;
+        if (!hasAiBackend()) return;
         if (headMode !== "idle") return;
         if (!force && now - lastAutoReactionAt < 16000) return;
         lastAutoReactionAt = now;
@@ -1573,7 +1599,7 @@
           camLoopTimer = setInterval(analyzeWebcamFrame, 85); // ~12fps local body-language tracking
 
           showSubtitle(
-            getApiKey()
+            hasAiBackend()
               ? "Camera active — move, nod, wave, or talk."
               : "Camera active — tracking your movement & gestures locally.",
             true,
@@ -1624,7 +1650,7 @@
 
       camPip.addEventListener("click", () => {
         if (!vision.active) return;
-        if (!getApiKey()) {
+        if (!hasAiBackend()) {
           openKeyModal();
           showSubtitle("Add a Gemini API key so Bust can comment on what it sees.", true, 4000);
           return;
@@ -1638,11 +1664,13 @@
 
       window.addEventListener("pagehide", stopCamera);
 
-      // ── Gemini API Client (Multimodal Text + Live Camera Frame) ────────────
+      // ── Gemini API Client (Cloudflare Worker Proxy + Personal Key Fallback) ─
       async function askGemini(userText, opts) {
         const options = opts || {};
         const apiKey = getApiKey();
-        if (!apiKey) {
+        const proxyUrl = getProxyUrl();
+
+        if (!apiKey && !proxyUrl) {
           openKeyModal();
           showSubtitle("Add a Gemini API key to talk — or click Test voice.", true, 4200);
           return;
@@ -1652,13 +1680,58 @@
         headMode = "thinking";
         showSubtitle(options.statusLabel || (vision.active ? "Looking & thinking…" : "Thinking…"), true, 0);
 
-        // Attach a fresh mirrored webcam frame when Cam is live
         const frameB64 = vision.active ? captureCameraFrameBase64() : null;
+        const historyBase = conversation.slice(-10);
+
+        // Route 1: Use shared Cloudflare Worker proxy when no personal key is set
+        if (!apiKey && proxyUrl) {
+          try {
+            const compactHistory = historyBase.map((turn) => ({
+              role: turn.role,
+              text: (turn.parts || []).map((p) => p.text || "").join(" ").trim()
+            })).filter((t) => t.text);
+
+            const res = await fetch(`${proxyUrl}/api/chat`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                message: userText,
+                history: compactHistory,
+                imageBase64: frameB64 || undefined,
+                spontaneous: Boolean(options.spontaneous)
+              })
+            });
+
+            const payload = await res.json().catch(() => ({}));
+            if (res.ok && payload.reply) {
+              const storedUserText = options.spontaneous ? `[viewer gesture: ${userText}]` : userText;
+              conversation = [
+                ...historyBase,
+                { role: "user", parts: [{ text: storedUserText }] },
+                { role: "model", parts: [{ text: payload.reply }] }
+              ].slice(-12);
+              speakReply(payload.reply);
+              return;
+            }
+
+            headMode = "idle";
+            if (res.status === 429 && (payload.error === "daily_limit" || payload.error === "ip_limit")) {
+              showSubtitle(payload.message || "Shared quota reached — add your own Gemini key to continue.", true, 6000);
+              return;
+            }
+            showSubtitle(`Proxy error: ${payload.message || "HTTP " + res.status}`, true, 5500);
+            return;
+          } catch (err) {
+            headMode = "idle";
+            showSubtitle(`Proxy error: ${err && err.message ? err.message : "Network error"}`, true, 5500);
+            return;
+          }
+        }
+
+        // Route 2: Direct Gemini Developer API with user's personal API key
         const requestParts = frameB64
           ? [{ inline_data: { mime_type: "image/jpeg", data: frameB64 } }, { text: userText }]
           : [{ text: userText }];
-
-        const historyBase = conversation.slice(-10);
         const requestContents = [...historyBase, { role: "user", parts: requestParts }];
 
         const savedModel = (() => {
@@ -1700,7 +1773,6 @@
 
               if (reply) {
                 try { localStorage.setItem(MODEL_STORAGE_KEY, model); } catch (_) {}
-                // Store lightweight text-only turns in history (never bloat with old JPEGs)
                 const storedUserText = options.spontaneous ? `[viewer gesture: ${userText}]` : userText;
                 conversation = [
                   ...historyBase,
@@ -1714,7 +1786,6 @@
 
             const msg = payload?.error?.message || `HTTP ${res.status}`;
             lastErr = msg;
-            // Only try fallback model on 404 / model-not-found
             if (res.status !== 404) break;
           } catch (err) {
             lastErr = err && err.message ? err.message : "Network error";

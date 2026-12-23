@@ -1,0 +1,309 @@
+/**
+ * Bust — Protected Gemini API Proxy (Cloudflare Worker)
+ *
+ * Keeps GEMINI_API_KEY strictly server-side while enforcing:
+ *   1. Strict Origin / CORS lock (https://rigal-dev.github.io)
+ *   2. Server-enforced persona system_instruction & small output token cap
+ *   3. Hard global daily request cap (prevents runaway bills)
+ *   4. Per-IP hourly limit + short burst cooldown
+ *
+ * Bind an optional KV namespace as BUST_KV in wrangler.toml for strict
+ * cross-edge counters; without KV it gracefully falls back to per-isolate
+ * memory limits.
+ */
+
+const SYSTEM_INSTRUCTION =
+  "You are Bust, a living monochrome ASCII portrait head floating in a warm framed void. " +
+  "Respond conversationally as a calm, witty, thoughtful human presence—slightly dry, warm, " +
+  "and concise. When a live camera view of the viewer is attached, you can see their face, " +
+  "expression, posture, and gestures: weave natural, perceptive observations about their body " +
+  "language into your reply when relevant, without saying 'in the image' or 'from your camera'. " +
+  "Keep replies to 1 to 3 short spoken sentences. Never use markdown, bullet points, asterisks, " +
+  "or emojis because your words are spoken aloud.";
+
+const FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-helium"
+];
+
+const MAX_MESSAGE_CHARS = 500;
+const MAX_HISTORY_TURNS = 10;
+const MAX_IMAGE_B64_CHARS = 95000; // ~70KB JPEG ceiling
+const MIN_COOLDOWN_MS = 3500;
+
+// In-memory fallback counters when BUST_KV is not bound
+const mem = {
+  dayKey: "",
+  dayCount: 0,
+  ipHour: new Map(),
+  ipLast: new Map()
+};
+
+function utcDayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function utcHourKey() {
+  return new Date().toISOString().slice(0, 13);
+}
+
+function getAllowedOrigins(env) {
+  const configured = (env.ALLOWED_ORIGIN || "https://rigal-dev.github.io")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (env.ALLOW_LOCALHOST === "true") {
+    configured.push("http://localhost:8000", "http://localhost:3000", "http://127.0.0.1:8000");
+  }
+  return configured;
+}
+
+function corsHeaders(origin, allowed) {
+  const allow = origin && allowed.includes(origin) ? origin : allowed[0];
+  return {
+    "Access-Control-Allow-Origin": allow,
+    "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Vary": "Origin"
+  };
+}
+
+function jsonResponse(body, status, headers) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...headers
+    }
+  });
+}
+
+async function checkAndIncrementLimits(env, ip) {
+  const dailyLimit = Math.max(1, parseInt(env.DAILY_LIMIT || "250", 10) || 250);
+  const ipHourlyLimit = Math.max(1, parseInt(env.IP_HOURLY_LIMIT || "15", 10) || 15);
+  const now = Date.now();
+  const day = utcDayKey();
+  const hour = utcHourKey();
+
+  // Short burst cooldown (per isolate)
+  const lastTs = mem.ipLast.get(ip) || 0;
+  if (now - lastTs < MIN_COOLDOWN_MS) {
+    return {
+      ok: false,
+      code: "cooldown",
+      status: 429,
+      message: "One moment — let me finish that thought."
+    };
+  }
+
+  if (env.BUST_KV) {
+    const dayKey = `day:${day}`;
+    const ipKey = `ip:${hour}:${ip}`;
+
+    const [dayRaw, ipRaw] = await Promise.all([
+      env.BUST_KV.get(dayKey),
+      env.BUST_KV.get(ipKey)
+    ]);
+
+    const dayCount = parseInt(dayRaw || "0", 10) || 0;
+    const ipCount = parseInt(ipRaw || "0", 10) || 0;
+
+    if (dayCount >= dailyLimit) {
+      return {
+        ok: false,
+        code: "daily_limit",
+        status: 429,
+        message: "Today's shared conversation quota is resting — add your own Gemini key to keep talking."
+      };
+    }
+
+    if (ipCount >= ipHourlyLimit) {
+      return {
+        ok: false,
+        code: "ip_limit",
+        status: 429,
+        message: "Hourly limit reached — pause a bit or add your own Gemini key."
+      };
+    }
+
+    mem.ipLast.set(ip, now);
+    await Promise.all([
+      env.BUST_KV.put(dayKey, String(dayCount + 1), { expirationTtl: 90000 }),
+      env.BUST_KV.put(ipKey, String(ipCount + 1), { expirationTtl: 4000 })
+    ]);
+    return { ok: true, remainingDay: dailyLimit - dayCount - 1 };
+  }
+
+  // Fallback in-memory counters (no KV required for quick deploy)
+  if (mem.dayKey !== day) {
+    mem.dayKey = day;
+    mem.dayCount = 0;
+    mem.ipHour.clear();
+  }
+
+  const ipHourKey = `${hour}:${ip}`;
+  const ipCount = mem.ipHour.get(ipHourKey) || 0;
+
+  if (mem.dayCount >= dailyLimit) {
+    return {
+      ok: false,
+      code: "daily_limit",
+      status: 429,
+      message: "Today's shared conversation quota is resting — add your own Gemini key to keep talking."
+    };
+  }
+
+  if (ipCount >= ipHourlyLimit) {
+    return {
+      ok: false,
+      code: "ip_limit",
+      status: 429,
+      message: "Hourly limit reached — pause a bit or add your own Gemini key."
+    };
+  }
+
+  mem.ipLast.set(ip, now);
+  mem.dayCount += 1;
+  mem.ipHour.set(ipHourKey, ipCount + 1);
+  return { ok: true, remainingDay: dailyLimit - mem.dayCount };
+}
+
+function sanitizeContents(body) {
+  const message = typeof body.message === "string" ? body.message.trim().slice(0, MAX_MESSAGE_CHARS) : "";
+  if (!message) return null;
+
+  const contents = [];
+  if (Array.isArray(body.history)) {
+    const recent = body.history.slice(-MAX_HISTORY_TURNS);
+    for (const turn of recent) {
+      if (!turn || (turn.role !== "user" && turn.role !== "model")) continue;
+      const text = typeof turn.text === "string" ? turn.text.trim().slice(0, MAX_MESSAGE_CHARS) : "";
+      if (text) {
+        contents.push({ role: turn.role, parts: [{ text }] });
+      }
+    }
+  }
+
+  const userParts = [];
+  if (typeof body.imageBase64 === "string" && body.imageBase64.length > 0) {
+    if (body.imageBase64.length > MAX_IMAGE_B64_CHARS) {
+      return { error: "Camera snapshot too large." };
+    }
+    if (/^[A-Za-z0-9+/=]+$/.test(body.imageBase64)) {
+      userParts.push({
+        inline_data: { mime_type: "image/jpeg", data: body.imageBase64 }
+      });
+    }
+  }
+  userParts.push({ text: message });
+  contents.push({ role: "user", parts: userParts });
+
+  return { contents };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin") || "";
+    const allowed = getAllowedOrigins(env);
+    const headers = corsHeaders(origin, allowed);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers });
+    }
+
+    if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
+      return jsonResponse({ ok: true, service: "bust-proxy" }, 200, headers);
+    }
+
+    if (request.method !== "POST") {
+      return jsonResponse({ error: "method_not_allowed", message: "Use POST." }, 405, headers);
+    }
+
+    if (!origin || !allowed.includes(origin)) {
+      return jsonResponse({ error: "forbidden_origin", message: "Origin not allowed." }, 403, headers);
+    }
+
+    if (!env.GEMINI_API_KEY) {
+      return jsonResponse(
+        { error: "not_configured", message: "Proxy missing GEMINI_API_KEY secret." },
+        503,
+        headers
+      );
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch (_) {
+      return jsonResponse({ error: "bad_json", message: "Invalid JSON body." }, 400, headers);
+    }
+
+    const sanitized = sanitizeContents(body);
+    if (!sanitized) {
+      return jsonResponse({ error: "empty_message", message: "Message is required." }, 400, headers);
+    }
+    if (sanitized.error) {
+      return jsonResponse({ error: "invalid_payload", message: sanitized.error }, 400, headers);
+    }
+
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const limit = await checkAndIncrementLimits(env, ip);
+    if (!limit.ok) {
+      return jsonResponse({ error: limit.code, message: limit.message }, limit.status, headers);
+    }
+
+    const preferred = (env.GEMINI_MODEL || "").trim();
+    const models = preferred
+      ? [preferred, ...FALLBACK_MODELS.filter((m) => m !== preferred)]
+      : FALLBACK_MODELS;
+
+    let lastErr = "Upstream Gemini error.";
+    for (const model of models) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": env.GEMINI_API_KEY
+            },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+              contents: sanitized.contents,
+              generationConfig: {
+                temperature: 0.8,
+                maxOutputTokens: 180
+              }
+            })
+          }
+        );
+
+        const payload = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const reply = (payload.candidates?.[0]?.content?.parts || [])
+            .map((p) => p.text || "")
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+
+          if (reply) {
+            return jsonResponse({ reply, model }, 200, headers);
+          }
+        }
+
+        lastErr = payload?.error?.message || `HTTP ${res.status}`;
+        if (res.status !== 404) break;
+      } catch (err) {
+        lastErr = err && err.message ? err.message : "Network error";
+        break;
+      }
+    }
+
+    return jsonResponse({ error: "upstream_failed", message: lastErr }, 502, headers);
+  }
+};

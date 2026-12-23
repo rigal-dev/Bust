@@ -6,6 +6,10 @@ Live: https://rigal-dev.github.io/Bust/
 
 ## Talking to the head (Gemini API)
 
+### Zero-key shared mode (recommended for visitors)
+Deploy the included Cloudflare Worker proxy in [`worker/`](worker/README.md) with your own `GEMINI_API_KEY` stored as a Worker secret, then set `PROXY_URL` near the top of `index.html`. Visitors can talk immediately with no API key, protected by an origin lock, server-side prompt enforcement, per-IP rate limits, and a hard global daily cap.
+
+### Personal API key (BYOK fallback)
 Click **Key** in the bottom margin and paste a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). The key is stored only in your browser's `localStorage` and sent directly to `generativelanguage.googleapis.com` via the `x-goog-api-key` header.
 
 - Type in the bottom bar or use **Mic** (Web Speech API) to speak.
