@@ -25,7 +25,34 @@ const FALLBACK_MODELS = [
   "gemini-helium"
 ];
 
+const TTS_MODELS = [
+  "gemini-3.8-flash-lite-tts",
+  "gemini-3.8-flash-tts",
+  "gemini-3.1-flash-tts-preview",
+  "gemini-2.5-flash-preview-tts"
+];
+
+const VOICE_PROFILES = {
+  enceladus: {
+    voiceName: "Enceladus",
+    style: "Warm, intimate British male voice, calm and unhurried with dry understated wit, speaking naturally close to the mic like a thoughtful late-night friend"
+  },
+  charon: {
+    voiceName: "Charon",
+    style: "Deep, resonant sculptural British baritone, calm, warmly dry and slightly philosophical, unhurried natural conversation"
+  },
+  sadachbia: {
+    voiceName: "Sadachbia",
+    style: "Velvety, quiet, slightly enigmatic low voice with understated British poise, intimate and conversational"
+  },
+  puck: {
+    voiceName: "Puck",
+    style: "Light, nimble, playful British voice with mischievous dry humour and natural conversational timing"
+  }
+};
+
 const MAX_MESSAGE_CHARS = 500;
+const MAX_TTS_CHARS = 360;
 const MAX_HISTORY_TURNS = 10;
 const MAX_IMAGE_B64_CHARS = 95000; // ~70KB JPEG ceiling
 const MIN_COOLDOWN_MS = 1800;      // fast enough for fluid back-and-forth voice chat
@@ -34,8 +61,11 @@ const MIN_COOLDOWN_MS = 1800;      // fast enough for fluid back-and-forth voice
 const mem = {
   dayKey: "",
   dayCount: 0,
+  ttsDayCount: 0,
   ipHour: new Map(),
-  ipLast: new Map()
+  ttsIpHour: new Map(),
+  ipLast: new Map(),
+  workingTtsModel: ""
 };
 
 function utcDayKey() {
@@ -215,6 +245,166 @@ function buildGeminiBody(contents, model) {
   };
 }
 
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function ensureWavBytes(rawBytes, mimeType) {
+  // Already a standard RIFF/WAVE file (default output of Gemini 3.8 TTS)
+  if (
+    rawBytes.length >= 12 &&
+    rawBytes[0] === 0x52 && rawBytes[1] === 0x49 &&
+    rawBytes[2] === 0x46 && rawBytes[3] === 0x46
+  ) {
+    return rawBytes;
+  }
+
+  // Raw 16-bit mono signed PCM (Gemini 3.1 / 2.5 TTS fallback): prepend 44-byte WAV header
+  const rateMatch = String(mimeType || "").match(/rate=(\d+)/i);
+  const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) || 24000 : 24000;
+  const dataLen = rawBytes.length;
+  const wav = new Uint8Array(44 + dataLen);
+  const view = new DataView(wav.buffer);
+
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) wav[off + i] = s.charCodeAt(i);
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataLen, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);           // PCM chunk size
+  view.setUint16(20, 1, true);            // PCM format
+  view.setUint16(22, 1, true);            // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);            // block align
+  view.setUint16(34, 16, true);           // bits per sample
+  writeStr(36, "data");
+  view.setUint32(40, dataLen, true);
+  wav.set(rawBytes, 44);
+  return wav;
+}
+
+async function checkAndIncrementTtsLimits(env, ip) {
+  const dailyLimit = Math.max(1, parseInt(env.DAILY_LIMIT || "250", 10) || 250) * 3;
+  const ipHourlyLimit = Math.max(1, parseInt(env.IP_HOURLY_LIMIT || "25", 10) || 25) * 4;
+  const day = utcDayKey();
+  const hour = utcHourKey();
+
+  if (mem.dayKey !== day) {
+    mem.dayKey = day;
+    mem.dayCount = 0;
+    mem.ttsDayCount = 0;
+    mem.ipHour.clear();
+    mem.ttsIpHour.clear();
+  }
+
+  const ipHourKey = `${hour}:${ip}`;
+  const ipCount = mem.ttsIpHour.get(ipHourKey) || 0;
+  if (mem.ttsDayCount >= dailyLimit) {
+    return { ok: false, code: "tts_daily_limit", status: 429, message: "Daily voice synthesis limit reached." };
+  }
+  if (ipCount >= ipHourlyLimit) {
+    return { ok: false, code: "tts_ip_limit", status: 429, message: "Hourly voice synthesis limit reached." };
+  }
+
+  mem.ttsDayCount += 1;
+  mem.ttsIpHour.set(ipHourKey, ipCount + 1);
+  return { ok: true };
+}
+
+function buildTtsBody(text, profile, model) {
+  const isV38 = /^gemini-3\.8-/i.test(model);
+  const part = isV38
+    ? { text, speechMetadata: { style: profile.style } }
+    : { text: `Speak in a ${profile.style.toLowerCase()}:\n\n${text}` };
+
+  return {
+    contents: [{ parts: [part] }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName: profile.voiceName
+          }
+        }
+      }
+    }
+  };
+}
+
+async function handleTtsRequest(body, env, ip, headers) {
+  const rawText = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim().slice(0, MAX_TTS_CHARS) : "";
+  if (!rawText) {
+    return jsonResponse({ error: "empty_text", message: "Text is required." }, 400, headers);
+  }
+
+  const limit = await checkAndIncrementTtsLimits(env, ip);
+  if (!limit.ok) {
+    return jsonResponse({ error: limit.code, message: limit.message }, limit.status, headers);
+  }
+
+  const voiceKey = typeof body.voice === "string" ? body.voice.trim().toLowerCase() : "enceladus";
+  const profile = VOICE_PROFILES[voiceKey] || VOICE_PROFILES.enceladus;
+
+  const preferred = (env.GEMINI_TTS_MODEL || mem.workingTtsModel || "").trim();
+  const models = preferred
+    ? [preferred, ...TTS_MODELS.filter((m) => m !== preferred)]
+    : TTS_MODELS;
+
+  let lastErr = "Upstream TTS failed.";
+  for (const model of models) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": env.GEMINI_API_KEY
+        },
+        body: JSON.stringify(buildTtsBody(rawText, profile, model))
+      });
+
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const parts = payload.candidates?.[0]?.content?.parts || [];
+        const audioPart = parts.find((p) => (p?.inlineData?.data || p?.inline_data?.data));
+        const inline = audioPart?.inlineData || audioPart?.inline_data;
+        if (inline && inline.data) {
+          mem.workingTtsModel = model;
+          const rawBytes = base64ToBytes(inline.data);
+          const wavBytes = ensureWavBytes(rawBytes, inline.mimeType || inline.mime_type);
+          return new Response(wavBytes, {
+            status: 200,
+            headers: {
+              "Content-Type": "audio/wav",
+              "Cache-Control": "no-store",
+              "X-Bust-Tts-Model": model,
+              "X-Bust-Voice": profile.voiceName,
+              ...headers
+            }
+          });
+        }
+      }
+
+      lastErr = payload?.error?.message || `HTTP ${res.status}`;
+      if (res.status !== 404 && res.status !== 400 && res.status !== 403) break;
+    } catch (err) {
+      lastErr = err && err.message ? err.message : "Network error";
+      break;
+    }
+  }
+
+  return jsonResponse({ error: "tts_failed", message: lastErr }, 502, headers);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -227,7 +417,7 @@ export default {
     }
 
     if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
-      return jsonResponse({ ok: true, service: "bust-proxy" }, 200, headers);
+      return jsonResponse({ ok: true, service: "bust-proxy", voices: Object.keys(VOICE_PROFILES) }, 200, headers);
     }
 
     if (request.method !== "POST") {
@@ -253,6 +443,12 @@ export default {
       return jsonResponse({ error: "bad_json", message: "Invalid JSON body." }, 400, headers);
     }
 
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+
+    if (url.pathname === "/api/tts") {
+      return handleTtsRequest(body, env, ip, headers);
+    }
+
     const sanitized = sanitizeContents(body);
     if (!sanitized) {
       return jsonResponse({ error: "empty_message", message: "Message is required." }, 400, headers);
@@ -260,8 +456,6 @@ export default {
     if (sanitized.error) {
       return jsonResponse({ error: "invalid_payload", message: sanitized.error }, 400, headers);
     }
-
-    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     const limit = await checkAndIncrementLimits(env, ip);
     if (!limit.ok) {
       return jsonResponse({ error: limit.code, message: limit.message }, limit.status, headers);
