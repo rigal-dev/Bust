@@ -951,6 +951,7 @@
           rows: src.rows,
           aspect: src.aspect || 1.6,
           naturalSide: src.naturalSide === -1 ? -1 : 1,
+          baseWristRad: typeof src.baseWristRad === "number" ? src.baseWristRad : 0,
           ambient: src.ambient || 11,
           buf
         };
@@ -958,24 +959,27 @@
         return entry;
       }
 
+      // Anatomically anchored poses: wrist & invisible elbow coordinates relative to Bust's head box
+      // so every hand emerges naturally along a forearm arc connected to the invisible shoulders & torso
       const HAND_POSES = {
-        wave:  { wag: 0.18, wagFreq: 7.4, rotBias:  0.07, inward: -0.02, scaleMul: 1.00, flexAmp: 0.032 },
-        peace: { wag: 0.06, wagFreq: 3.1, rotBias:  0.05, inward:  0.01, scaleMul: 0.98, flexAmp: 0.014 },
-        point: { wag: 0.09, wagFreq: 5.0, rotBias: -0.04, inward:  0.03, scaleMul: 0.96, flexAmp: 0.016 },
-        chin:  { wag: 0.025, wagFreq: 2.0, rotBias: -0.08, inward: 0.13, scaleMul: 0.94, flexAmp: 0.008 },
-        open:  { wag: 0.075, wagFreq: 3.2, rotBias: 0.04, inward:  0.02, scaleMul: 0.98, flexAmp: 0.020 }
+        wave:  { wristX: 0.80, wristY: 0.98, elbowX: 0.70, elbowY: 1.54, scaleMul: 0.76, wag: 0.15, wagFreq: 7.2, flexAmp: 0.026 },
+        peace: { wristX: 0.68, wristY: 1.04, elbowX: 0.74, elbowY: 1.56, scaleMul: 0.75, wag: 0.05, wagFreq: 3.0, flexAmp: 0.012 },
+        point: { wristX: 0.64, wristY: 1.06, elbowX: 0.78, elbowY: 1.58, scaleMul: 0.75, wag: 0.065, wagFreq: 4.6, flexAmp: 0.014 },
+        chin:  { wristX: 0.42, wristY: 1.08, elbowX: 0.74, elbowY: 1.58, scaleMul: 0.74, wag: 0.02, wagFreq: 1.9, flexAmp: 0.007 },
+        open:  { wristX: 0.60, wristY: 1.15, elbowX: 0.76, elbowY: 1.62, scaleMul: 0.75, wag: 0.055, wagFreq: 3.0, flexAmp: 0.016 }
       };
 
       function createHandState(side) {
         return {
-          side,                 // -1 = left of head, +1 = right of head
-          appear: 0,            // 0 = dissolved in void, 1 = fully sculpted & visible
+          side,                 // -1 = viewer left (Bust's right arm), +1 = viewer right (Bust's left arm)
+          appear: 0,            // 0 = lowered in dark void, 1 = raised along forearm arc
           pose: "wave",
           until: 0,             // active burst / cameo expiry timestamp
-          yFrac: 0.64,          // current normalized vertical placement vs portrait height
-          targetY: 0.64,
-          inward: 0,
-          rot: 0,
+          wristX: 0.76,         // smoothed horizontal wrist anchor (in portrait width units)
+          wristY: 1.04,         // smoothed vertical wrist anchor (in portrait height units)
+          yOffset: 0,           // gentle vertical reach offset from webcam/cursor
+          targetYOffset: 0,
+          rot: 0,               // subtle natural wrist wag around the forearm axis
           scale: 1,
           wagPhase: side < 0 ? 0 : 1.7,
           geom: null,
@@ -993,14 +997,14 @@
         const now = Date.now();
         const nextPose = HAND_POSES[pose] ? pose : "wave";
         if (nextPose !== h.pose && h.appear > 0.25) {
-          h.appear = Math.min(h.appear, 0.35);
+          h.appear = Math.min(h.appear, 0.32);
         }
         h.pose = nextPose;
         h.until = Math.max(h.until, now + (durationMs || 2800));
         if (typeof yFrac === "number") {
-          h.targetY = Math.max(0.36, Math.min(0.80, yFrac));
+          h.targetYOffset = Math.max(-0.14, Math.min(0.10, (yFrac - 0.58) * 0.42));
         } else {
-          h.targetY = h.pose === "chin" ? 0.72 : (0.52 + Math.random() * 0.15);
+          h.targetYOffset = (Math.random() - 0.5) * 0.06;
         }
       }
 
@@ -1836,27 +1840,27 @@
         blinkProgressForSampler = effectiveBlink;
       }
 
-      // ── Photographic Chiaroscuro Floating Hands Renderer ───────────────────
+      // ── Body-Connected Photographic Chiaroscuro Hands Renderer ─────────────
       function stepHands(dt) {
         const now = Date.now();
 
         // Occasional playful idle / thinking / talking cameos
         if (headMode === "thinking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.18) {
-          summonHand(Math.random() < 0.5 ? 0 : 1, "chin", 2700, 0.72);
+          summonHand(Math.random() < 0.5 ? 0 : 1, "chin", 2700);
         } else if (headMode === "talking" && hands[0].until < now && hands[1].until < now && Math.random() < dt * 0.12) {
-          summonHand(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.68 ? "open" : "point", 2500, 0.62);
+          summonHand(Math.random() < 0.5 ? 0 : 1, Math.random() < 0.68 ? "open" : "point", 2500);
         } else if (headMode === "idle" && now >= nextIdleHandAt && hands[0].until < now && hands[1].until < now) {
           const poses = ["wave", "peace", "point", "open"];
           const pool = poses.filter((p) => p !== lastIdleHandPose);
           const pick = pool[Math.floor(Math.random() * pool.length)];
           lastIdleHandPose = pick;
           const sideIdx = Math.random() < 0.5 ? 0 : 1;
-          summonHand(sideIdx, pick, 3200 + Math.random() * 1100, 0.54 + Math.random() * 0.14);
+          summonHand(sideIdx, pick, 3200 + Math.random() * 1100);
           nextIdleHandAt = now + 13500 + Math.random() * 9500;
         }
 
-        const appearSmooth = Math.min(1, dt * 4.4);
-        const poseSmooth = Math.min(1, dt * 6.8);
+        const appearSmooth = Math.min(1, dt * 4.2);
+        const poseSmooth = Math.min(1, dt * 6.5);
 
         for (let i = 0; i < 2; i++) {
           const h = hands[i];
@@ -1870,19 +1874,21 @@
           if (h.appear < 0.004 && !wantVisible) h.appear = 0;
 
           if (camEnergy > 0.22) {
-            const mappedY = 0.36 + Math.max(0, Math.min(1, camY)) * 0.44;
-            h.targetY += (mappedY - h.targetY) * 0.28;
+            // Subtle vertical reach tracking while keeping the arm anchored to the invisible elbow
+            const reachOff = Math.max(-0.15, Math.min(0.10, (camY - 0.55) * 0.34));
+            h.targetYOffset += (reachOff - h.targetYOffset) * 0.28;
           }
 
           const spec = HAND_POSES[h.pose] || HAND_POSES.wave;
-          h.yFrac += (h.targetY - h.yFrac) * poseSmooth;
-          h.inward += (spec.inward - h.inward) * poseSmooth;
+          h.wristX += (spec.wristX - h.wristX) * poseSmooth;
+          h.wristY += (spec.wristY - h.wristY) * poseSmooth;
+          h.yOffset += (h.targetYOffset - h.yOffset) * poseSmooth;
 
-          const wagAmp = spec.wag * (camEnergy > 0.3 ? 1.22 : 1.0);
-          const targetRot = (spec.rotBias + Math.sin(animTime * spec.wagFreq + h.wagPhase) * wagAmp) * h.side;
+          const wagAmp = spec.wag * (camEnergy > 0.3 ? 1.2 : 1.0);
+          const targetRot = Math.sin(animTime * spec.wagFreq + h.wagPhase) * wagAmp * h.side;
           h.rot += (targetRot - h.rot) * poseSmooth;
 
-          const targetScale = 1.0 + Math.sin(animTime * 1.85 + h.wagPhase) * 0.024;
+          const targetScale = 1.0 + Math.sin(animTime * 1.85 + h.wagPhase) * 0.02;
           h.scale += (targetScale - h.scale) * poseSmooth;
         }
       }
@@ -1900,34 +1906,60 @@
         const pCenterX = (pBox.ox + pBox.w * 0.5) * cellW;
         const pTopY = pBox.oy * cellH;
 
-        const handH = Math.max(84, pHeightPx * 0.56 * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16));
+        // Real adult human hand-to-face proportion (~74–76% of portrait height including fading wrist)
+        const handH = Math.max(108, pHeightPx * spec.scaleMul * h.scale * (0.94 + rig.headZ * 0.16));
         const handW = handH / parsedHand.aspect;
 
-        const rawCx = pCenterX + h.side * (pWidthPx * (0.54 - h.inward) + handW * 0.14) + rig.headDx * pWidthPx * 0.38;
-        const cxPx = Math.max(handW * 0.52, Math.min(sw - handW * 0.52, rawCx));
-        const risePx = (1 - h.appear) * pHeightPx * 0.14;
-        const bobPx = Math.sin(animTime * 2.0 + h.wagPhase) * 3.0;
-        const cyPx = Math.max(
-          handH * 0.54,
-          Math.min(sh - handH * 0.46, pTopY + pHeightPx * h.yFrac + risePx + bobPx + rig.headDy * pHeightPx * 0.35)
-        );
+        // Invisible elbow joint below Bust's shoulder, coupled subtly to torso/head motion
+        const elbowX = pCenterX + h.side * pWidthPx * spec.elbowX + rig.headDx * pWidthPx * 0.24;
+        const elbowY = pTopY + pHeightPx * spec.elbowY + rig.headDy * pHeightPx * 0.20;
 
-        // Rotate naturally around the real lower wrist joint (normalized 0.50, 0.84)
-        const pivotX = cxPx;
-        const pivotY = cyPx + handH * 0.34;
-        const cosR = Math.cos(-h.rot);
-        const sinR = Math.sin(-h.rot);
+        // Raised wrist destination in body-relative coordinates
+        const bobPx = Math.sin(animTime * 1.95 + h.wagPhase) * 2.6;
+        const destWristX = pCenterX + h.side * pWidthPx * h.wristX + rig.headDx * pWidthPx * 0.36;
+        const destWristY = pTopY + pHeightPx * (h.wristY + h.yOffset) + bobPx + rig.headDy * pHeightPx * 0.32;
+
+        // Emerge & lower along the physical forearm arc toward the invisible elbow
+        const lift = 1 - h.appear;
+        const rawWristX = destWristX + (elbowX - destWristX) * lift * 0.36;
+        const rawWristY = destWristY + (elbowY - destWristY) * lift * 0.44;
+
+        const pivotX = Math.max(handW * 0.38, Math.min(sw - handW * 0.38, rawWristX));
+        const pivotY = Math.max(handH * 0.64, Math.min(sh + handH * 0.06, rawWristY));
+
+        // Align the photograph's natural forearm axis directly to the invisible elbow -> wrist vector
+        const armAngle = Math.atan2(pivotX - elbowX, Math.max(18, elbowY - pivotY));
         const flipX = (h.side !== parsedHand.naturalSide);
+        const photoWristAngle = flipX ? -parsedHand.baseWristRad : parsedHand.baseWristRad;
+        const totalRot = (armAngle - photoWristAngle) + h.rot;
+
+        const cosR = Math.cos(-totalRot);
+        const sinR = Math.sin(-totalRot);
         const flexShift = Math.sin(animTime * spec.wagFreq + h.wagPhase - 0.65) * spec.flexAmp * h.side;
 
-        const padX = handW * 0.68;
-        const padTop = handH * 0.66;
-        const padBot = handH * 0.58;
+        // Exact rotated bounding box around the wrist pivot (normalized 0.50, 0.86)
+        const cosW = Math.cos(totalRot);
+        const sinW = Math.sin(totalRot);
+        const halfW = handW * 0.58;
+        const topLen = handH * 0.90;
+        const botLen = handH * 0.18;
+        const cornersX = [-halfW, halfW, -halfW, halfW];
+        const cornersY = [-topLen, -topLen, botLen, botLen];
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (let k = 0; k < 4; k++) {
+          const wx = pivotX + cornersX[k] * cosW - cornersY[k] * sinW;
+          const wy = pivotY + cornersX[k] * sinW + cornersY[k] * cosW;
+          if (wx < minX) minX = wx;
+          if (wx > maxX) maxX = wx;
+          if (wy < minY) minY = wy;
+          if (wy > maxY) maxY = wy;
+        }
+
         const box = {
-          x0: Math.max(0, Math.floor((cxPx - padX) / cellW)),
-          y0: Math.max(0, Math.floor((cyPx - padTop) / cellH)),
-          x1: Math.min(cols - 1, Math.ceil((cxPx + padX) / cellW)),
-          y1: Math.min(rows - 1, Math.ceil((cyPx + padBot) / cellH))
+          x0: Math.max(0, Math.floor(minX / cellW)),
+          y0: Math.max(0, Math.floor(minY / cellH)),
+          x1: Math.min(cols - 1, Math.ceil(maxX / cellW)),
+          y1: Math.min(rows - 1, Math.ceil(maxY / cellH))
         };
 
         h.geom = {
@@ -1957,9 +1989,9 @@
         const rx = dx * g.cosR - dy * g.sinR;
         const ry = dx * g.sinR + dy * g.cosR;
         let nx = 0.50 + rx * g.invW;
-        const ny = 0.84 + ry * g.invH;
-        if (ny < 0.80) {
-          const above = (0.80 - ny) / 0.80;
+        const ny = 0.86 + ry * g.invH;
+        if (ny < 0.82) {
+          const above = (0.82 - ny) / 0.82;
           nx += g.flexShift * above * above;
         }
         if (g.flipX) nx = 1 - nx;
