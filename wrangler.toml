@@ -6,7 +6,7 @@ workers_dev = true
 [vars]
 ALLOWED_ORIGIN = "https://rigal-dev.github.io"
 DAILY_LIMIT = "250"
-IP_HOURLY_LIMIT = "15"
+IP_HOURLY_LIMIT = "25"
 # Optional: pin a specific Gemini model ID
 # GEMINI_MODEL = "gemini-2.5-flash"
 

@@ -102,6 +102,81 @@
       padding: 6px 12px;
     }
 
+    .subtitle.is-user {
+      font-style: italic;
+      color: var(--ink-2);
+      border-color: rgba(185, 68, 38, 0.34);
+      cursor: pointer;
+    }
+
+    .subtitle.is-user:hover {
+      border-color: var(--accent);
+      color: var(--ink);
+    }
+
+    /* Whisper-quiet live state bar centered inside the top 36px archival frame */
+    .live-bar {
+      position: fixed;
+      top: 0;
+      left: max(var(--frame), env(safe-area-inset-left));
+      right: max(var(--frame), env(safe-area-inset-right));
+      height: max(var(--frame), env(safe-area-inset-top));
+      padding-top: max(0px, calc(env(safe-area-inset-top) - var(--frame)));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      z-index: 16;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-2);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+
+    .live-bar.is-visible {
+      opacity: 1;
+    }
+
+    .live-state {
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .live-bar.is-listening .live-state,
+    .live-bar.is-talking .live-state {
+      color: var(--accent);
+    }
+
+    .vu-bars {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 12px;
+    }
+
+    .vu-bar {
+      width: 2px;
+      height: 100%;
+      background: var(--ink-muted);
+      transform-origin: center;
+      transform: scaleY(0.18);
+      transition: transform 0.07s linear, background-color 0.2s ease;
+    }
+
+    .live-bar.is-listening .vu-bar,
+    .live-bar.is-talking .vu-bar {
+      background: var(--accent);
+    }
+
+    .live-hint {
+      color: var(--ink-muted);
+      opacity: 0.8;
+    }
+
     /* Bottom 36px frame bar: title/counter left, talk input center, controls right */
     .hud {
       position: fixed;
@@ -153,13 +228,44 @@
       font-variant-numeric: tabular-nums;
     }
 
+    .talk-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      width: min(460px, 100%);
+      margin: 0 auto;
+      min-width: 0;
+    }
+
+    .live-btn {
+      padding: 3px 8px;
+      border: 1px solid var(--rule-strong);
+      color: var(--ink);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .live-btn:hover,
+    .live-btn:focus-visible {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .live-btn.is-live-on {
+      border-color: var(--accent);
+      background: rgba(185, 68, 38, 0.09);
+      color: var(--accent);
+    }
+
     .talk-form {
       display: flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
-      width: min(420px, 100%);
-      margin: 0 auto;
+      flex: 1;
+      min-width: 0;
       border-bottom: 1px solid var(--rule);
       padding-bottom: 2px;
       transition: border-color 0.2s ease;
@@ -460,6 +566,19 @@
   </style>
 </head>
 <body>
+  <header id="live-bar" class="live-bar" aria-live="polite">
+    <span id="live-bar-dot" class="dot"></span>
+    <span id="live-state" class="live-state">Listening</span>
+    <span class="vu-bars" aria-hidden="true">
+      <span class="vu-bar"></span>
+      <span class="vu-bar"></span>
+      <span class="vu-bar"></span>
+      <span class="vu-bar"></span>
+      <span class="vu-bar"></span>
+    </span>
+    <span id="live-hint" class="live-hint hide-sm"></span>
+  </header>
+
   <main id="stage" aria-label="Framed full-viewport living ASCII portrait">
     <canvas id="bust-canvas"></canvas>
   </main>
@@ -487,11 +606,15 @@
       </span>
     </div>
 
-    <form id="talk-form" class="talk-form" autocomplete="off">
-      <input id="talk-input" class="talk-input" type="text" placeholder="Talk to the head…" aria-label="Message the portrait">
-      <button id="mic-btn" class="hud-btn" type="button" title="Speak via microphone" aria-label="Voice input" hidden>Mic</button>
-      <button id="send-btn" class="hud-btn" type="submit" aria-label="Send message">↵</button>
-    </form>
+    <div class="talk-wrap">
+      <button id="live-btn" class="hud-btn live-btn" type="button" title="Start hands-free live voice conversation" aria-label="Live voice conversation" hidden>
+        <span id="live-dot" class="dot is-ok"></span><span id="live-btn-label">Live</span>
+      </button>
+      <form id="talk-form" class="talk-form" autocomplete="off">
+        <input id="talk-input" class="talk-input" type="text" placeholder="Talk to the head…" aria-label="Message the portrait">
+        <button id="send-btn" class="hud-btn" type="submit" aria-label="Send message">↵</button>
+      </form>
+    </div>
 
     <div class="hud-group">
       <button id="cam-btn" class="hud-btn" type="button" title="Let Bust see your video feed and react to your body language">
@@ -537,6 +660,11 @@
       const canvas = document.getElementById("bust-canvas");
       const ctx = canvas.getContext("2d");
       const subtitleEl = document.getElementById("subtitle");
+      const liveBar = document.getElementById("live-bar");
+      const liveBarDot = document.getElementById("live-bar-dot");
+      const liveStateEl = document.getElementById("live-state");
+      const liveHintEl = document.getElementById("live-hint");
+      const vuBars = Array.from(document.querySelectorAll(".vu-bar"));
       const studyLabel = document.getElementById("study-label");
       const navControls = document.getElementById("nav-controls");
       const prevBtn = document.getElementById("prev-btn");
@@ -547,7 +675,9 @@
 
       const talkForm = document.getElementById("talk-form");
       const talkInput = document.getElementById("talk-input");
-      const micBtn = document.getElementById("mic-btn");
+      const liveBtn = document.getElementById("live-btn");
+      const liveDot = document.getElementById("live-dot");
+      const liveBtnLabel = document.getElementById("live-btn-label");
       const camBtn = document.getElementById("cam-btn");
       const camDot = document.getElementById("cam-dot");
       const camPip = document.getElementById("cam-pip");
@@ -590,12 +720,12 @@
 
       const SYSTEM_INSTRUCTION =
         "You are Bust, a living monochrome ASCII portrait head floating in a warm framed void. " +
-        "Respond conversationally as a calm, witty, thoughtful human presence—slightly dry, warm, " +
-        "and concise. When a live camera view of the viewer is attached, you can see their face, " +
-        "expression, posture, and gestures: weave natural, perceptive observations about their body " +
-        "language into your reply when relevant, without saying 'in the image' or 'from your camera'. " +
-        "Keep replies to 1 to 3 short spoken sentences. Never use markdown, bullet points, asterisks, " +
-        "or emojis because your words are spoken aloud.";
+        "You are in a live spoken conversation. Respond as a calm, witty, thoughtful human presence—" +
+        "slightly dry, warm, natural, and concise. When a live camera view of the viewer is attached, " +
+        "you can see their face, expression, posture, and gestures: weave natural, perceptive " +
+        "observations about their body language into your reply when relevant, without saying " +
+        "'in the image' or 'from your camera'. Keep replies to 1 or 2 crisp spoken sentences. " +
+        "Never use markdown, bullet points, asterisks, or emojis because your words are spoken aloud.";
 
       // 12-level depth character pools (0 = luminous warm paper, 11 = thickest dark ink)
       const POOLS = [
@@ -696,13 +826,27 @@
         gestureUntil: 0
       };
 
-      // Speech cadence driver (real-time syllable/phoneme pulses + SpeechSynthesis boundaries)
+      // Speech cadence & live conversation state
       let speechKick = 0;
       let speechVowel = 0;
       let speechEndTimer = null;
       let subtitleHideTimer = null;
       let voiceEnabled = true;
       let conversation = [];
+
+      let liveMode = false;
+      let isListening = false;
+      let pendingTranscript = "";
+      let silenceTimer = null;
+      let rearmListenTimer = null;
+      let activeFetchAbort = null;
+      let speechSessionId = 0;
+      let micLevel = 0;
+      let speechActivityPulse = 0;
+      let micAudioCtx = null;
+      let micAnalyser = null;
+      let micDataBuf = null;
+      let micStream = null;
 
       function getProxyUrl() {
         if (PROXY_URL && PROXY_URL.trim()) return PROXY_URL.trim().replace(/\/+$/, "");
@@ -741,18 +885,98 @@
         voiceBtn.classList.toggle("is-active", voiceEnabled);
       }
 
-      function showSubtitle(text, isStatus, autoHideMs) {
+      function syncLiveBar() {
+        const showBar = liveMode || headMode === "thinking" || headMode === "talking";
+        liveBar.classList.toggle("is-visible", showBar);
+        liveBar.classList.toggle("is-listening", headMode === "listening" && liveMode);
+        liveBar.classList.toggle("is-talking", headMode === "talking");
+
+        if (headMode === "listening" && liveMode) {
+          liveBarDot.className = "dot is-live";
+          liveStateEl.textContent = "Listening";
+          liveHintEl.textContent = pendingTranscript ? "· pause to send · tap text" : "· speak naturally";
+        } else if (headMode === "thinking") {
+          liveBarDot.className = "dot is-ok";
+          liveStateEl.textContent = "Thinking";
+          liveHintEl.textContent = liveMode ? "· live" : "";
+        } else if (headMode === "talking") {
+          liveBarDot.className = "dot";
+          liveStateEl.textContent = "Speaking";
+          liveHintEl.textContent = "· tap head to interrupt";
+        } else if (liveMode) {
+          liveBarDot.className = "dot is-live";
+          liveStateEl.textContent = "Live";
+          liveHintEl.textContent = "· standing by";
+        }
+
+        liveBtn.classList.toggle("is-live-on", liveMode);
+        liveDot.className = liveMode ? "dot is-live" : "dot is-ok";
+        liveBtnLabel.textContent = liveMode ? "End" : "Live";
+        liveBtn.title = liveMode
+          ? "End hands-free live voice conversation"
+          : "Start hands-free live voice conversation";
+      }
+
+      function sampleMicLevel() {
+        if (micAnalyser && micDataBuf && liveMode && headMode === "listening") {
+          try {
+            micAnalyser.getByteTimeDomainData(micDataBuf);
+            let sumSq = 0;
+            for (let i = 0; i < micDataBuf.length; i++) {
+              const v = (micDataBuf[i] - 128) / 128;
+              sumSq += v * v;
+            }
+            const rms = Math.sqrt(sumSq / micDataBuf.length);
+            const target = Math.min(1, Math.max(0, (rms - 0.014) * 5.2));
+            micLevel += (target - micLevel) * 0.45;
+            return;
+          } catch (_) {}
+        }
+        micLevel *= 0.78;
+      }
+
+      function renderVuMeter() {
+        if (!liveBar.classList.contains("is-visible")) return;
+        const weights = [0.58, 0.88, 1.0, 0.85, 0.54];
+        for (let i = 0; i < vuBars.length; i++) {
+          let h = 0.16;
+          if (headMode === "listening" && liveMode) {
+            const voiceDrive = Math.max(micLevel, speechActivityPulse * 0.65);
+            const ripple = 0.12 + 0.12 * Math.sin(animTime * 4.5 + i * 0.9);
+            const dynamic = voiceDrive * weights[i] * (0.65 + 0.35 * Math.sin(animTime * 15 + i * 1.7));
+            h = Math.min(1, Math.max(0.16, ripple + dynamic));
+          } else if (headMode === "talking") {
+            const talkDrive = Math.min(1, rig.jawOpen * 0.95 + speechKick * 0.4);
+            h = Math.min(1, Math.max(0.18, 0.16 + talkDrive * weights[i] * (0.6 + 0.4 * Math.sin(animTime * 14 + i * 1.4))));
+          } else if (headMode === "thinking") {
+            h = 0.20 + 0.24 * (0.5 + 0.5 * Math.sin(animTime * 5.2 - i * 0.8));
+          }
+          vuBars[i].style.transform = `scaleY(${h.toFixed(2)})`;
+        }
+      }
+
+      // mode: false (Bust speech) | true/"status" (system status) | "user" (live user transcript)
+      function showSubtitle(text, mode, autoHideMs) {
         clearTimeout(subtitleHideTimer);
         if (!text) {
-          subtitleEl.classList.remove("is-visible");
+          subtitleEl.classList.remove("is-visible", "is-status", "is-user");
+          subtitleEl.removeAttribute("title");
           return;
         }
+        const isUser = mode === "user";
+        const isStatus = mode === true || mode === "status";
         subtitleEl.textContent = text;
-        subtitleEl.classList.toggle("is-status", Boolean(isStatus));
+        subtitleEl.classList.toggle("is-status", isStatus);
+        subtitleEl.classList.toggle("is-user", isUser);
+        if (isUser) {
+          subtitleEl.title = "Tap to send immediately";
+        } else {
+          subtitleEl.removeAttribute("title");
+        }
         subtitleEl.classList.add("is-visible");
         if (autoHideMs) {
           subtitleHideTimer = setTimeout(() => {
-            if (headMode === "idle") {
+            if (headMode === "idle" && !pendingTranscript) {
               subtitleEl.classList.remove("is-visible");
             }
           }, autoHideMs);
@@ -1063,10 +1287,15 @@
         let tGazeX = 0;
         let tGazeY = 0;
 
+        sampleMicLevel();
+        speechActivityPulse = Math.max(0, speechActivityPulse - dt * 1.45);
+
         if (headMode === "listening") {
-          tBrow = 0.28 + Math.sin(animTime * 1.8) * 0.08;
-          tTilt = 0.022 + Math.sin(animTime * 0.9) * 0.006;
-          tDy = -0.004 + Math.sin(animTime * 1.4) * 0.003;
+          const voiceIn = Math.max(micLevel, speechActivityPulse * 0.55);
+          tBrow = 0.26 + Math.sin(animTime * 1.8) * 0.08 + voiceIn * 0.34;
+          tTilt = 0.022 + Math.sin(animTime * 0.9) * 0.006 + voiceIn * 0.014;
+          tDy = -0.004 + Math.sin(animTime * 1.4) * 0.003 + voiceIn * Math.sin(animTime * 5.2) * 0.006;
+          tSmile = voiceIn * 0.22;
         } else if (headMode === "thinking") {
           tBrow = 0.45 + Math.sin(animTime * 2.2) * 0.14;
           tTilt = -0.024 + Math.sin(animTime * 1.1) * 0.010;
@@ -1145,9 +1374,11 @@
         rig.gazeX += (tGazeX - rig.gazeX) * smooth;
         rig.gazeY += (tGazeY - rig.gazeY) * smooth;
         rig.energy = Math.max(
-          headMode === "talking" ? rig.jawOpen : (headMode === "thinking" ? 0.4 : 0),
+          headMode === "talking" ? rig.jawOpen : (headMode === "thinking" ? 0.4 : (headMode === "listening" ? micLevel * 0.35 : 0)),
           vision.active ? Math.min(1, vision.wavePulse * 0.85 + vision.nodPulse * 0.45 + vision.motion * 0.3) : 0
         );
+
+        renderVuMeter();
 
         // Store effective blink value back cleanly for sampler
         blinkProgressForSampler = effectiveBlink;
@@ -1267,13 +1498,27 @@
         drawDirty(dirty);
       }
 
-      // ── Speech Synthesis + Lip-Sync Driver ─────────────────────────────────
+      // ── Streaming Speech Synthesis Queue + Lip-Sync Driver ─────────────────
+      let speechQueue = [];
+      let isSpeakingUtter = false;
+      let streamDone = true;
+      let streamFullText = "";
+      let streamBuffer = "";
+
       function stopSpeaking() {
+        speechSessionId++;
         clearTimeout(speechEndTimer);
+        clearTimeout(rearmListenTimer);
+        speechQueue = [];
+        isSpeakingUtter = false;
+        streamDone = true;
+        streamFullText = "";
+        streamBuffer = "";
         if ("speechSynthesis" in window) {
           try { window.speechSynthesis.cancel(); } catch (_) {}
         }
         if (headMode === "talking") headMode = "idle";
+        syncLiveBar();
       }
 
       function pickPreferredVoice() {
@@ -1288,39 +1533,80 @@
         );
       }
 
-      function speakReply(text) {
-        stopSpeaking();
-        headMode = "talking";
-        speechKick = 0.7;
-        showSubtitle(text, false, 0);
+      function unlockSpeechSynthesis() {
+        if (!("speechSynthesis" in window)) return;
+        try {
+          window.speechSynthesis.resume();
+          const u = new SpeechSynthesisUtterance("");
+          u.volume = 0;
+          window.speechSynthesis.speak(u);
+        } catch (_) {}
+      }
 
-        const words = text.trim().split(/\s+/).filter(Boolean).length;
-        const fallbackMs = Math.max(1800, Math.min(18000, words * 390));
+      function completeSpeechSession(sessionId) {
+        if (sessionId !== speechSessionId) return;
+        clearTimeout(speechEndTimer);
+        const finalText = streamFullText.trim();
+        headMode = "idle";
+        syncLiveBar();
+
+        if (liveMode) {
+          if (finalText) showSubtitle(finalText, false, 0);
+          clearTimeout(rearmListenTimer);
+          rearmListenTimer = setTimeout(() => {
+            if (liveMode && headMode === "idle") {
+              startListeningTurn();
+            }
+          }, 280);
+        } else if (finalText) {
+          showSubtitle(finalText, false, 5200);
+        }
+      }
+
+      function drainSpeechQueue(sessionId) {
+        if (sessionId !== speechSessionId || isSpeakingUtter) return;
+        if (!speechQueue.length) {
+          if (streamDone) completeSpeechSession(sessionId);
+          return;
+        }
+
+        const sentence = speechQueue.shift();
+        isSpeakingUtter = true;
+        headMode = "talking";
+        speechKick = 0.72;
+        syncLiveBar();
+
+        const words = sentence.split(/\s+/).filter(Boolean).length;
+        const fallbackMs = Math.max(1100, Math.min(12000, words * 390));
 
         if (voiceEnabled && "speechSynthesis" in window) {
           try {
-            const utter = new SpeechSynthesisUtterance(text);
+            let settled = false;
+            const utter = new SpeechSynthesisUtterance(sentence);
             const voice = pickPreferredVoice();
             if (voice) utter.voice = voice;
-            utter.rate = 0.98;
+            utter.rate = 0.99;
             utter.pitch = 0.96;
 
             utter.onboundary = () => {
+              if (sessionId !== speechSessionId) return;
               speechKick = 0.65 + Math.random() * 0.35;
               speechVowel = Math.random() * Math.PI * 2;
             };
 
-            const finish = () => {
+            const finishUtter = () => {
+              if (settled || sessionId !== speechSessionId) return;
+              settled = true;
               clearTimeout(speechEndTimer);
-              headMode = "idle";
-              showSubtitle(text, false, 5200);
+              isSpeakingUtter = false;
+              drainSpeechQueue(sessionId);
             };
 
-            utter.onend = finish;
-            utter.onerror = finish;
+            utter.onend = finishUtter;
+            utter.onerror = finishUtter;
 
-            // Safety timer in case mobile Safari drops onend
-            speechEndTimer = setTimeout(finish, fallbackMs + 2500);
+            clearTimeout(speechEndTimer);
+            speechEndTimer = setTimeout(finishUtter, fallbackMs + 2400);
             window.speechSynthesis.speak(utter);
             return;
           } catch (_) {
@@ -1328,11 +1614,70 @@
           }
         }
 
-        // Silent / muted mode: animate talking cadence cleanly for estimated reading duration
+        clearTimeout(speechEndTimer);
         speechEndTimer = setTimeout(() => {
-          headMode = "idle";
-          showSubtitle(text, false, 5200);
+          if (sessionId !== speechSessionId) return;
+          isSpeakingUtter = false;
+          drainSpeechQueue(sessionId);
         }, fallbackMs);
+      }
+
+      function enqueueSentence(sessionId, sentence) {
+        if (sessionId !== speechSessionId) return;
+        const clean = sentence.replace(/\s+/g, " ").trim();
+        if (!clean) return;
+        speechQueue.push(clean);
+        drainSpeechQueue(sessionId);
+      }
+
+      function startStreamSpeech() {
+        stopSpeaking();
+        streamDone = false;
+        streamFullText = "";
+        streamBuffer = "";
+        return speechSessionId;
+      }
+
+      function pushStreamText(sessionId, delta) {
+        if (sessionId !== speechSessionId || !delta) return;
+        streamFullText += delta;
+        streamBuffer += delta;
+
+        if (headMode !== "talking") {
+          headMode = "talking";
+          speechKick = 0.65;
+          syncLiveBar();
+        }
+        showSubtitle(streamFullText.replace(/\s+/g, " ").trim(), false, 0);
+
+        // Speak sentence-by-sentence as soon as a natural boundary arrives
+        let match;
+        while ((match = streamBuffer.match(/^([\s\S]*?[.!?…]+)(?:\s+|$)/))) {
+          const chunk = match[1].trim();
+          if (chunk.length < 14 && streamBuffer.length < 60) break;
+          streamBuffer = streamBuffer.slice(match[0].length);
+          enqueueSentence(sessionId, chunk);
+        }
+      }
+
+      function finishStreamSpeech(sessionId) {
+        if (sessionId !== speechSessionId) return;
+        streamDone = true;
+        const rem = streamBuffer.trim();
+        streamBuffer = "";
+        if (rem) {
+          enqueueSentence(sessionId, rem);
+        } else if (!isSpeakingUtter && !speechQueue.length) {
+          completeSpeechSession(sessionId);
+        }
+      }
+
+      function speakReply(text) {
+        const clean = (text || "").replace(/\s+/g, " ").trim();
+        if (!clean) return;
+        const sid = startStreamSpeech();
+        pushStreamText(sid, clean);
+        finishStreamSpeech(sid);
       }
 
       // ── Live Webcam Body-Language Vision Engine ────────────────────────────
@@ -1381,9 +1726,12 @@
       function maybeTriggerGeminiReaction(gestureLabel, promptHint, force) {
         const now = Date.now();
         if (!hasAiBackend()) return;
-        if (headMode !== "idle") return;
+        const canInterruptListening = liveMode && headMode === "listening" && !pendingTranscript;
+        if (!force && headMode !== "idle" && !canInterruptListening) return;
+        if (force && headMode === "thinking") return;
         if (!force && now - lastAutoReactionAt < 16000) return;
         lastAutoReactionAt = now;
+        pauseListeningTurn();
         askGemini(promptHint, { spontaneous: true, statusLabel: `Noticing ${gestureLabel}…` });
       }
 
@@ -1662,9 +2010,62 @@
         );
       });
 
-      window.addEventListener("pagehide", stopCamera);
+      window.addEventListener("pagehide", () => {
+        stopCamera();
+        stopLiveMode();
+      });
 
-      // ── Gemini API Client (Cloudflare Worker Proxy + Personal Key Fallback) ─
+      // ── Gemini API Client (SSE Streaming Proxy + Direct Key Fallback) ──────
+      async function consumeGeminiSse(res, sessionId) {
+        if (!res.body) return "";
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let pending = "";
+        let fullReply = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          pending += decoder.decode(value, { stream: true });
+
+          const lines = pending.split(/\r?\n/);
+          pending = lines.pop() || "";
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const dataStr = line.slice(5).trim();
+            if (!dataStr || dataStr === "[DONE]") continue;
+            try {
+              const chunk = JSON.parse(dataStr);
+              const parts = chunk?.candidates?.[0]?.content?.parts || [];
+              let delta = "";
+              for (const p of parts) {
+                if (p && typeof p.text === "string" && !p.thought) {
+                  delta += p.text;
+                }
+              }
+              if (delta) {
+                fullReply += delta;
+                pushStreamText(sessionId, delta);
+              }
+            } catch (_) {}
+          }
+        }
+
+        return fullReply.replace(/\s+/g, " ").trim();
+      }
+
+      function scheduleLiveRecovery(delayMs) {
+        if (!liveMode) return;
+        clearTimeout(rearmListenTimer);
+        rearmListenTimer = setTimeout(() => {
+          if (liveMode && headMode === "idle") {
+            startListeningTurn();
+          }
+        }, delayMs || 1400);
+      }
+
       async function askGemini(userText, opts) {
         const options = opts || {};
         const apiKey = getApiKey();
@@ -1676,14 +2077,37 @@
           return;
         }
 
-        stopSpeaking();
+        if (activeFetchAbort) {
+          try { activeFetchAbort.abort(); } catch (_) {}
+          activeFetchAbort = null;
+        }
+
+        pauseListeningTurn();
+        const sessionId = startStreamSpeech();
+        const controller = new AbortController();
+        activeFetchAbort = controller;
+
         headMode = "thinking";
-        showSubtitle(options.statusLabel || (vision.active ? "Looking & thinking…" : "Thinking…"), true, 0);
+        syncLiveBar();
+        if (options.statusLabel) {
+          showSubtitle(options.statusLabel, true, 0);
+        } else if (!liveMode) {
+          showSubtitle(vision.active ? "Looking & thinking…" : "Thinking…", true, 0);
+        }
 
         const frameB64 = vision.active ? captureCameraFrameBase64() : null;
         const historyBase = conversation.slice(-10);
 
-        // Route 1: Use shared Cloudflare Worker proxy when no personal key is set
+        const commitHistory = (replyText) => {
+          const storedUserText = options.spontaneous ? `[viewer gesture: ${userText}]` : userText;
+          conversation = [
+            ...historyBase,
+            { role: "user", parts: [{ text: storedUserText }] },
+            { role: "model", parts: [{ text: replyText }] }
+          ].slice(-12);
+        };
+
+        // Route 1: Shared Cloudflare Worker proxy with low-latency SSE streaming
         if (!apiKey && proxyUrl) {
           try {
             const compactHistory = historyBase.map((turn) => ({
@@ -1694,41 +2118,66 @@
             const res = await fetch(`${proxyUrl}/api/chat`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
+              signal: controller.signal,
               body: JSON.stringify({
                 message: userText,
                 history: compactHistory,
                 imageBase64: frameB64 || undefined,
-                spontaneous: Boolean(options.spontaneous)
+                spontaneous: Boolean(options.spontaneous),
+                stream: true
               })
             });
 
-            const payload = await res.json().catch(() => ({}));
-            if (res.ok && payload.reply) {
-              const storedUserText = options.spontaneous ? `[viewer gesture: ${userText}]` : userText;
-              conversation = [
-                ...historyBase,
-                { role: "user", parts: [{ text: storedUserText }] },
-                { role: "model", parts: [{ text: payload.reply }] }
-              ].slice(-12);
-              speakReply(payload.reply);
+            if (activeFetchAbort === controller) activeFetchAbort = null;
+            if (sessionId !== speechSessionId) return;
+
+            const ctype = (res.headers.get("content-type") || "").toLowerCase();
+            if (res.ok && ctype.includes("text/event-stream")) {
+              const reply = await consumeGeminiSse(res, sessionId);
+              if (sessionId !== speechSessionId) return;
+              if (reply) {
+                commitHistory(reply);
+                finishStreamSpeech(sessionId);
+                return;
+              }
+            } else {
+              const payload = await res.json().catch(() => ({}));
+              if (res.ok && payload.reply) {
+                commitHistory(payload.reply);
+                pushStreamText(sessionId, payload.reply);
+                finishStreamSpeech(sessionId);
+                return;
+              }
+
+              headMode = "idle";
+              syncLiveBar();
+              if (res.status === 429 && (payload.error === "daily_limit" || payload.error === "ip_limit")) {
+                if (liveMode) stopLiveMode();
+                showSubtitle(payload.message || "Shared quota reached — add your own Gemini key to continue.", true, 6000);
+                return;
+              }
+              showSubtitle(payload.message || `Proxy error: HTTP ${res.status}`, true, 4800);
+              scheduleLiveRecovery(1500);
               return;
             }
 
             headMode = "idle";
-            if (res.status === 429 && (payload.error === "daily_limit" || payload.error === "ip_limit")) {
-              showSubtitle(payload.message || "Shared quota reached — add your own Gemini key to continue.", true, 6000);
-              return;
-            }
-            showSubtitle(`Proxy error: ${payload.message || "HTTP " + res.status}`, true, 5500);
+            syncLiveBar();
+            showSubtitle("No response received — try again.", true, 3600);
+            scheduleLiveRecovery(1000);
             return;
           } catch (err) {
+            if (activeFetchAbort === controller) activeFetchAbort = null;
+            if (err && err.name === "AbortError") return;
             headMode = "idle";
-            showSubtitle(`Proxy error: ${err && err.message ? err.message : "Network error"}`, true, 5500);
+            syncLiveBar();
+            showSubtitle(`Proxy error: ${err && err.message ? err.message : "Network error"}`, true, 5000);
+            scheduleLiveRecovery(1800);
             return;
           }
         }
 
-        // Route 2: Direct Gemini Developer API with user's personal API key
+        // Route 2: Direct Gemini Developer API with user's personal API key (SSE streaming)
         const requestParts = frameB64
           ? [{ inline_data: { mime_type: "image/jpeg", data: frameB64 } }, { text: userText }]
           : [{ text: userText }];
@@ -1744,118 +2193,301 @@
         let lastErr = "Could not reach Gemini API.";
         for (const model of modelsToTry) {
           try {
+            const generationConfig = {
+              temperature: 0.8,
+              maxOutputTokens: 160
+            };
+            if (/^gemini-2\.5-/i.test(model)) {
+              generationConfig.thinkingConfig = { thinkingBudget: 0 };
+            }
+
             const res = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
               {
                 method: "POST",
                 headers: {
                   "Content-Type": "application/json",
                   "x-goog-api-key": apiKey
                 },
+                signal: controller.signal,
                 body: JSON.stringify({
                   system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
                   contents: requestContents,
-                  generationConfig: {
-                    temperature: 0.8,
-                    maxOutputTokens: 180
-                  }
+                  generationConfig
                 })
               }
             );
 
-            const payload = await res.json().catch(() => ({}));
-            if (res.ok) {
-              const reply = (payload.candidates?.[0]?.content?.parts || [])
-                .map((p) => p.text || "")
-                .join(" ")
-                .replace(/\s+/g, " ")
-                .trim();
+            if (sessionId !== speechSessionId) return;
 
+            if (res.ok) {
+              const reply = await consumeGeminiSse(res, sessionId);
+              if (activeFetchAbort === controller) activeFetchAbort = null;
+              if (sessionId !== speechSessionId) return;
               if (reply) {
                 try { localStorage.setItem(MODEL_STORAGE_KEY, model); } catch (_) {}
-                const storedUserText = options.spontaneous ? `[viewer gesture: ${userText}]` : userText;
-                conversation = [
-                  ...historyBase,
-                  { role: "user", parts: [{ text: storedUserText }] },
-                  { role: "model", parts: [{ text: reply }] }
-                ].slice(-12);
-                speakReply(reply);
+                commitHistory(reply);
+                finishStreamSpeech(sessionId);
                 return;
               }
             }
 
+            const payload = await res.json().catch(() => ({}));
             const msg = payload?.error?.message || `HTTP ${res.status}`;
             lastErr = msg;
             if (res.status !== 404) break;
           } catch (err) {
+            if (activeFetchAbort === controller) activeFetchAbort = null;
+            if (err && err.name === "AbortError") return;
             lastErr = err && err.message ? err.message : "Network error";
             break;
           }
         }
 
+        if (activeFetchAbort === controller) activeFetchAbort = null;
         headMode = "idle";
+        syncLiveBar();
         showSubtitle(`Gemini error: ${lastErr}`, true, 5500);
+        scheduleLiveRecovery(1800);
       }
 
-      // ── Voice Input (Web Speech Recognition) ───────────────────────────────
+      // ── Hands-Free Live Voice Conversation Engine ──────────────────────────
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       let recognition = null;
-      let isListening = false;
+      let ignoreNextEnd = false;
+
+      async function startMicMeter() {
+        if (micAnalyser || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            video: false
+          });
+          if (!liveMode) {
+            stopMicMeter();
+            return;
+          }
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          micAudioCtx = new AudioCtx();
+          const source = micAudioCtx.createMediaStreamSource(micStream);
+          micAnalyser = micAudioCtx.createAnalyser();
+          micAnalyser.fftSize = 256;
+          micAnalyser.smoothingTimeConstant = 0.72;
+          source.connect(micAnalyser);
+          micDataBuf = new Uint8Array(micAnalyser.fftSize);
+        } catch (_) {
+          // Gracefully degrade: SpeechRecognition & transcript pulse still drive the VU meter
+        }
+      }
+
+      function stopMicMeter() {
+        micAnalyser = null;
+        micDataBuf = null;
+        micLevel = 0;
+        if (micAudioCtx) {
+          try { micAudioCtx.close(); } catch (_) {}
+          micAudioCtx = null;
+        }
+        if (micStream) {
+          micStream.getTracks().forEach((t) => {
+            try { t.stop(); } catch (_) {}
+          });
+          micStream = null;
+        }
+      }
+
+      function pauseListeningTurn() {
+        clearTimeout(silenceTimer);
+        clearTimeout(rearmListenTimer);
+        if (recognition && isListening) {
+          ignoreNextEnd = true;
+          isListening = false;
+          try { recognition.abort(); } catch (_) {}
+        } else {
+          isListening = false;
+        }
+      }
+
+      function commitLiveTranscript() {
+        clearTimeout(silenceTimer);
+        const msg = pendingTranscript.trim();
+        pendingTranscript = "";
+        if (!msg) return;
+        pauseListeningTurn();
+        askGemini(msg);
+      }
+
+      function startListeningTurn() {
+        if (!liveMode || !recognition) return;
+        if (headMode === "thinking" || headMode === "talking") return;
+        clearTimeout(silenceTimer);
+        clearTimeout(rearmListenTimer);
+        pendingTranscript = "";
+        headMode = "listening";
+        syncLiveBar();
+        if (isListening) return;
+        try {
+          ignoreNextEnd = false;
+          recognition.start();
+        } catch (_) {
+          // If SpeechRecognition is still winding down, retry shortly
+          rearmListenTimer = setTimeout(() => {
+            if (liveMode && headMode === "listening" && !isListening) {
+              try {
+                ignoreNextEnd = false;
+                recognition.start();
+              } catch (_) {}
+            }
+          }, 220);
+        }
+      }
+
+      function interruptBust() {
+        if (headMode !== "talking" && headMode !== "thinking") return false;
+        if (activeFetchAbort) {
+          try { activeFetchAbort.abort(); } catch (_) {}
+          activeFetchAbort = null;
+        }
+        stopSpeaking();
+        headMode = "idle";
+        if (liveMode) {
+          showSubtitle("", false, 0);
+          startListeningTurn();
+        } else {
+          syncLiveBar();
+          showSubtitle("", false, 0);
+        }
+        return true;
+      }
+
+      function startLiveMode() {
+        if (!SpeechRecognition) {
+          showSubtitle("Live voice requires Chrome, Safari, or Edge.", true, 4000);
+          return;
+        }
+        if (!hasAiBackend()) {
+          openKeyModal();
+          showSubtitle("Add a Gemini API key to start a live conversation.", true, 4200);
+          return;
+        }
+        unlockSpeechSynthesis();
+        if (activeFetchAbort) {
+          try { activeFetchAbort.abort(); } catch (_) {}
+          activeFetchAbort = null;
+        }
+        stopSpeaking();
+        liveMode = true;
+        pendingTranscript = "";
+        showSubtitle("", false, 0);
+        syncLiveBar();
+        startMicMeter();
+        startListeningTurn();
+      }
+
+      function stopLiveMode() {
+        if (!liveMode && !isListening) return;
+        liveMode = false;
+        pendingTranscript = "";
+        pauseListeningTurn();
+        stopMicMeter();
+        if (activeFetchAbort) {
+          try { activeFetchAbort.abort(); } catch (_) {}
+          activeFetchAbort = null;
+        }
+        stopSpeaking();
+        headMode = "idle";
+        syncLiveBar();
+        showSubtitle("", false, 0);
+      }
 
       if (SpeechRecognition) {
-        micBtn.hidden = false;
+        liveBtn.hidden = false;
         recognition = new SpeechRecognition();
         recognition.lang = "en-GB";
         recognition.interimResults = true;
-        recognition.continuous = false;
+        recognition.continuous = true;
 
         recognition.onstart = () => {
-          stopSpeaking();
           isListening = true;
-          headMode = "listening";
-          micBtn.classList.add("is-active");
-          micBtn.textContent = "Listening";
-          showSubtitle("Listening…", true, 0);
+          if (liveMode && headMode !== "talking" && headMode !== "thinking") {
+            headMode = "listening";
+            syncLiveBar();
+          }
         };
 
         recognition.onresult = (e) => {
-          let transcript = "";
-          let isFinal = false;
-          for (let i = e.resultIndex; i < e.results.length; i++) {
-            transcript += e.results[i][0].transcript;
-            if (e.results[i].isFinal) isFinal = true;
+          if (!liveMode || headMode !== "listening") return;
+          let finalText = "";
+          let interimText = "";
+          for (let i = 0; i < e.results.length; i++) {
+            const seg = (e.results[i][0] && e.results[i][0].transcript) || "";
+            if (e.results[i].isFinal) finalText += seg + " ";
+            else interimText += seg;
           }
-          talkInput.value = transcript.trim();
-          if (isFinal && talkInput.value) {
-            const msg = talkInput.value;
-            talkInput.value = "";
-            askGemini(msg);
-          }
+          const combined = `${finalText}${interimText}`.replace(/\s+/g, " ").trim();
+          if (!combined) return;
+
+          pendingTranscript = combined;
+          speechActivityPulse = 1.0;
+          showSubtitle(`You: ${combined}`, "user", 0);
+          syncLiveBar();
+
+          clearTimeout(silenceTimer);
+          const hasInterim = interimText.trim().length > 0;
+          const endsSentence = /[.!?…]$/.test(combined);
+          const pauseMs = !hasInterim ? (endsSentence ? 680 : 950) : 1300;
+          silenceTimer = setTimeout(() => {
+            if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
+              commitLiveTranscript();
+            }
+          }, pauseMs);
         };
 
-        recognition.onerror = () => {
-          isListening = false;
-          if (headMode === "listening") headMode = "idle";
-          micBtn.classList.remove("is-active");
-          micBtn.textContent = "Mic";
-          showSubtitle("", true, 0);
+        recognition.onerror = (e) => {
+          const code = e && e.error;
+          if (code === "not-allowed" || code === "service-not-allowed") {
+            stopLiveMode();
+            showSubtitle("Microphone permission denied.", true, 4200);
+          }
         };
 
         recognition.onend = () => {
           isListening = false;
-          if (headMode === "listening") headMode = "idle";
-          micBtn.classList.remove("is-active");
-          micBtn.textContent = "Mic";
+          if (ignoreNextEnd) {
+            ignoreNextEnd = false;
+            return;
+          }
+          if (!liveMode) {
+            if (headMode === "listening") headMode = "idle";
+            syncLiveBar();
+            return;
+          }
+          if (headMode === "listening") {
+            if (pendingTranscript.trim()) {
+              commitLiveTranscript();
+            } else {
+              rearmListenTimer = setTimeout(() => {
+                if (liveMode && headMode === "listening" && !isListening) {
+                  startListeningTurn();
+                }
+              }, 180);
+            }
+          }
         };
 
-        micBtn.addEventListener("click", () => {
-          if (isListening) {
-            recognition.stop();
-          } else {
-            try { recognition.start(); } catch (_) {}
-          }
+        liveBtn.addEventListener("click", () => {
+          if (liveMode) stopLiveMode();
+          else startLiveMode();
         });
       }
+
+      // Clicking the live "You: …" subtitle sends immediately without waiting for the pause timer
+      subtitleEl.addEventListener("click", () => {
+        if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
+          commitLiveTranscript();
+        }
+      });
 
       // ── Controls, Key Modal & Portrait Switching ───────────────────────────
       function openKeyModal() {
@@ -1901,7 +2533,8 @@
 
       demoBtn.addEventListener("click", () => {
         closeKeyModal();
-        speakReply("Hello. I am rendered entirely in shifting characters, listening from inside the frame. Add a Gemini key whenever you want to talk for real.");
+        unlockSpeechSynthesis();
+        speakReply("Hello. I am rendered entirely in shifting characters, listening from inside the frame. Tap Live whenever you want to talk hands-free.");
       });
 
       document.addEventListener("click", (e) => {
@@ -1923,6 +2556,7 @@
         const text = talkInput.value.trim();
         if (!text) return;
         talkInput.value = "";
+        unlockSpeechSynthesis();
         askGemini(text);
       });
 
@@ -1930,7 +2564,7 @@
         if (headMode === "idle") headMode = "listening";
       });
       talkInput.addEventListener("blur", () => {
-        if (headMode === "listening" && !isListening) headMode = "idle";
+        if (headMode === "listening" && !liveMode) headMode = "idle";
       });
 
       function showPortrait(index) {
@@ -2035,10 +2669,10 @@
         showPortrait(portraits.length - 1);
       }
 
-      // Pointer stir + mobile horizontal swipe between studies
+      // Pointer stir, tap-to-interrupt while speaking, & mobile horizontal swipe between studies
       let swipeStart = null;
       canvas.addEventListener("pointerdown", (e) => {
-        swipeStart = { x: e.clientX, y: e.clientY };
+        swipeStart = { x: e.clientX, y: e.clientY, t: Date.now() };
       });
 
       canvas.addEventListener("pointermove", (e) => {
@@ -2049,11 +2683,18 @@
       });
 
       canvas.addEventListener("pointerup", (e) => {
-        if (swipeStart && portraits.length > 1) {
+        if (swipeStart) {
           const dx = e.clientX - swipeStart.x;
           const dy = e.clientY - swipeStart.y;
-          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const dt = Date.now() - swipeStart.t;
+          if (portraits.length > 1 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
             showPortrait(activeIndex + (dx < 0 ? 1 : -1));
+          } else if (Math.hypot(dx, dy) < 12 && dt < 360) {
+            if (headMode === "talking" || headMode === "thinking") {
+              interruptBust();
+            } else if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
+              commitLiveTranscript();
+            }
           }
         }
         swipeStart = null;
@@ -2074,6 +2715,16 @@
 
       window.addEventListener("keydown", (e) => {
         if (document.activeElement === talkInput || document.activeElement === keyInput) return;
+        if (e.key === " " && (headMode === "talking" || headMode === "thinking")) {
+          e.preventDefault();
+          interruptBust();
+          return;
+        }
+        if (e.key === "Enter" && liveMode && headMode === "listening" && pendingTranscript.trim()) {
+          e.preventDefault();
+          commitLiveTranscript();
+          return;
+        }
         if (portraits.length <= 1) return;
         if (e.key === "ArrowRight") {
           e.preventDefault();
@@ -2124,6 +2775,7 @@
 
       syncKeyIndicator();
       syncVoiceIndicator();
+      syncLiveBar();
       updateHud();
       rebuildGrid();
       if (!reducedMotion) {

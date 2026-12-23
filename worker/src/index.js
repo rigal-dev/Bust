@@ -6,20 +6,17 @@
  *   2. Server-enforced persona system_instruction & small output token cap
  *   3. Hard global daily request cap (prevents runaway bills)
  *   4. Per-IP hourly limit + short burst cooldown
- *
- * Bind an optional KV namespace as BUST_KV in wrangler.toml for strict
- * cross-edge counters; without KV it gracefully falls back to per-isolate
- * memory limits.
+ *   5. Low-latency SSE streaming (stream: true) for fluid live voice chat
  */
 
 const SYSTEM_INSTRUCTION =
   "You are Bust, a living monochrome ASCII portrait head floating in a warm framed void. " +
-  "Respond conversationally as a calm, witty, thoughtful human presence—slightly dry, warm, " +
-  "and concise. When a live camera view of the viewer is attached, you can see their face, " +
-  "expression, posture, and gestures: weave natural, perceptive observations about their body " +
-  "language into your reply when relevant, without saying 'in the image' or 'from your camera'. " +
-  "Keep replies to 1 to 3 short spoken sentences. Never use markdown, bullet points, asterisks, " +
-  "or emojis because your words are spoken aloud.";
+  "You are in a live spoken conversation. Respond as a calm, witty, thoughtful human presence—" +
+  "slightly dry, warm, natural, and concise. When a live camera view of the viewer is attached, " +
+  "you can see their face, expression, posture, and gestures: weave natural, perceptive " +
+  "observations about their body language into your reply when relevant, without saying " +
+  "'in the image' or 'from your camera'. Keep replies to 1 or 2 crisp spoken sentences. " +
+  "Never use markdown, bullet points, asterisks, or emojis because your words are spoken aloud.";
 
 const FALLBACK_MODELS = [
   "gemini-2.5-flash",
@@ -31,7 +28,7 @@ const FALLBACK_MODELS = [
 const MAX_MESSAGE_CHARS = 500;
 const MAX_HISTORY_TURNS = 10;
 const MAX_IMAGE_B64_CHARS = 95000; // ~70KB JPEG ceiling
-const MIN_COOLDOWN_MS = 3500;
+const MIN_COOLDOWN_MS = 1800;      // fast enough for fluid back-and-forth voice chat
 
 // In-memory fallback counters when BUST_KV is not bound
 const mem = {
@@ -83,19 +80,18 @@ function jsonResponse(body, status, headers) {
 
 async function checkAndIncrementLimits(env, ip) {
   const dailyLimit = Math.max(1, parseInt(env.DAILY_LIMIT || "250", 10) || 250);
-  const ipHourlyLimit = Math.max(1, parseInt(env.IP_HOURLY_LIMIT || "15", 10) || 15);
+  const ipHourlyLimit = Math.max(1, parseInt(env.IP_HOURLY_LIMIT || "25", 10) || 25);
   const now = Date.now();
   const day = utcDayKey();
   const hour = utcHourKey();
 
-  // Short burst cooldown (per isolate)
   const lastTs = mem.ipLast.get(ip) || 0;
   if (now - lastTs < MIN_COOLDOWN_MS) {
     return {
       ok: false,
       code: "cooldown",
       status: 429,
-      message: "One moment — let me finish that thought."
+      message: "One moment — let me catch that."
     };
   }
 
@@ -137,7 +133,6 @@ async function checkAndIncrementLimits(env, ip) {
     return { ok: true, remainingDay: dailyLimit - dayCount - 1 };
   }
 
-  // Fallback in-memory counters (no KV required for quick deploy)
   if (mem.dayKey !== day) {
     mem.dayKey = day;
     mem.dayCount = 0;
@@ -204,6 +199,22 @@ function sanitizeContents(body) {
   return { contents };
 }
 
+function buildGeminiBody(contents, model) {
+  const generationConfig = {
+    temperature: 0.8,
+    maxOutputTokens: 160
+  };
+  // Disable thinking latency on Gemini 2.5 Flash for snappy live conversation
+  if (/^gemini-2\.5-/i.test(model)) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  return {
+    system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+    contents,
+    generationConfig
+  };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -256,6 +267,7 @@ export default {
       return jsonResponse({ error: limit.code, message: limit.message }, limit.status, headers);
     }
 
+    const wantStream = Boolean(body.stream);
     const preferred = (env.GEMINI_MODEL || "").trim();
     const models = preferred
       ? [preferred, ...FALLBACK_MODELS.filter((m) => m !== preferred)]
@@ -264,27 +276,32 @@ export default {
     let lastErr = "Upstream Gemini error.";
     for (const model of models) {
       try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": env.GEMINI_API_KEY
-            },
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-              contents: sanitized.contents,
-              generationConfig: {
-                temperature: 0.8,
-                maxOutputTokens: 180
-              }
-            })
-          }
-        );
+        const endpoint = wantStream
+          ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-        const payload = await res.json().catch(() => ({}));
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": env.GEMINI_API_KEY
+          },
+          body: JSON.stringify(buildGeminiBody(sanitized.contents, model))
+        });
+
         if (res.ok) {
+          if (wantStream && res.body) {
+            return new Response(res.body, {
+              status: 200,
+              headers: {
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-store",
+                ...headers
+              }
+            });
+          }
+
+          const payload = await res.json().catch(() => ({}));
           const reply = (payload.candidates?.[0]?.content?.parts || [])
             .map((p) => p.text || "")
             .join(" ")
@@ -296,7 +313,8 @@ export default {
           }
         }
 
-        lastErr = payload?.error?.message || `HTTP ${res.status}`;
+        const errPayload = await res.json().catch(() => ({}));
+        lastErr = errPayload?.error?.message || `HTTP ${res.status}`;
         if (res.status !== 404) break;
       } catch (err) {
         lastErr = err && err.message ? err.message : "Network error";

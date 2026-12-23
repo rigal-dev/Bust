@@ -12,7 +12,8 @@ Deploy the included Cloudflare Worker proxy in [`worker/`](worker/README.md) wit
 ### Personal API key (BYOK fallback)
 Click **Key** in the bottom margin and paste a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). The key is stored only in your browser's `localStorage` and sent directly to `generativelanguage.googleapis.com` via the `x-goog-api-key` header.
 
-- Type in the bottom bar or use **Mic** (Web Speech API) to speak.
+- Click **Live** in the bottom bar for hands-free voice conversation: the top frame shows live state (`Listening`, `Thinking`, `Speaking`) with a 5-bar mic volume meter, your words appear live and send automatically after a short pause (or tap the transcript / press `Enter` to send immediately), replies stream sentence-by-sentence with low latency, and the mic re-arms automatically after Bust finishes speaking.
+- Tap the portrait (or press `Space`) while Bust is speaking to interrupt immediately and speak again, or type anytime in the bottom bar.
 - Replies are spoken aloud via browser SpeechSynthesis (toggleable with **Audio**) with real-time ASCII facial animations: jaw drop, mouth articulation, natural blinks, eyebrow raises, warm smiles, and conversational head nods/tilt.
 - Click **Test voice** inside the Key drawer to preview the talking animations without an API key.
 
