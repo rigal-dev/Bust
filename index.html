@@ -936,25 +936,154 @@
       let nextBlinkAt = 2.6;
       let blinkProgress = 0; // 0 = open, 1 = closed
       let blinkActive = false;
+      let blinkSpeed = 11.2;
+      let blinkQueuedDouble = false;
 
       // Smoothly interpolated anatomical rig parameters
       const rig = {
         jawOpen: 0,      // 0..1 vertical mouth opening + chin drop
         mouthWide: 0,    // -0.3..0.4 horizontal vowel shaping
-        smile: 0,        // 0..1 subtle warm mouth-corner lift
+        smile: 0,        // -0.45..1.0 mouth-corner curve (warm smile / soft empathetic dip)
         smirk: 0,        // -1..+1 asymmetric cheeky half-smile
-        browLeft: 0,     // -0.3..1.2 independent left brow raise
-        browRight: 0,    // -0.3..1.2 independent right brow raise
+        mouthShift: 0,   // -1..+1 subtle lateral mouth shift (pondering / wry)
+        mouthPress: 0,   // 0..1 gentle lip press/purse while thinking or waiting
+        browLeft: 0,     // -0.35..1.2 independent left brow raise
+        browRight: 0,    // -0.35..1.2 independent right brow raise
+        browFurrow: 0,   // 0..1 inner-brow knit (curious, thoughtful, focused)
+        winkLeft: 0,     // 0..1 independent left-eye wink
         winkRight: 0,    // 0..1 independent right-eye wink
+        eyeSquint: 0,    // 0..1 Duchenne lower-lid & cheek lift (genuine smile / scrutiny)
+        lidDroop: 0,     // -0.35..+0.45 negative = wide-eyed interest, positive = relaxed/dry lids
         headZ: 0,        // -1 (deep back in void) .. +1 (looming forward toward frame)
         headScale: 1,    // 0.82..1.18 physical perspective scale driven by headZ
         headDx: 0,       // horizontal sway (normalized portrait units)
         headDy: 0,       // vertical nod/breath
-        headTilt: 0,     // radians tilt around neck pivot
+        headTilt: 0,     // radians roll tilt around neck pivot
+        headYaw: 0,      // -1..+1 subtle 3D inner-face turn left/right
         gazeX: 0,        // eye look left/right
         gazeY: 0,        // eye look up/down
         energy: 0        // vocal/reaction shimmer pulse
       };
+
+      // Nuanced, unforced facial expression presets (asymmetric channels mirror cleanly via `side`)
+      const EXPRESSION_PRESETS = {
+        warm_smile:    { smile: 0.62, eyeSquint: 0.38, browL: 0.14, browR: 0.14, tilt: 0.028, z: 0.09, dy: 0.004 },
+        amused:        { smile: 0.34, smirk: 0.62, eyeSquint: 0.46, browL: 0.24, browR: 0.04, lidDroop: 0.12, tilt: 0.032, yaw: 0.15 },
+        curious:       { browL: 0.44, browR: -0.06, browFurrow: 0.28, eyeSquint: 0.12, lidDroop: -0.08, mouthShift: 0.22, tilt: 0.042, yaw: 0.18, z: 0.15 },
+        intrigued:     { browL: 0.46, browR: 0.40, lidDroop: -0.20, smile: 0.18, z: 0.20, dy: -0.005 },
+        thoughtful:    { browFurrow: 0.52, browL: 0.06, browR: 0.20, eyeSquint: 0.20, lidDroop: 0.14, mouthPress: 0.46, mouthShift: 0.34, yaw: 0.26, gazeX: 0.020, gazeY: -0.011, tilt: -0.022, z: -0.09 },
+        ponder:        { browFurrow: 0.42, browL: 0.14, browR: 0.02, eyeSquint: 0.16, lidDroop: 0.16, mouthPress: 0.36, mouthShift: 0.28, yaw: 0.22, gazeX: 0.022, gazeY: -0.013, tilt: -0.018, z: -0.06 },
+        skeptical:     { browL: 0.56, browR: -0.18, browFurrow: 0.32, lidDroop: 0.24, smirk: -0.38, mouthShift: -0.28, smile: -0.14, yaw: -0.20, tilt: -0.032, z: -0.08 },
+        surprised:     { browL: 0.70, browR: 0.70, lidDroop: -0.30, z: -0.16, dy: -0.009, jawHint: 0.18 },
+        empathetic:    { browFurrow: 0.36, browL: 0.22, browR: 0.22, smile: -0.16, eyeSquint: 0.15, lidDroop: 0.16, tilt: 0.040, dy: 0.005, z: 0.08 },
+        acknowledge:   { browL: 0.32, browR: 0.32, smile: 0.26, eyeSquint: 0.18, nodAmp: 0.012 },
+        deadpan:       { lidDroop: 0.32, smirk: 0.22, mouthPress: 0.24, browL: -0.06, browR: 0.12, yaw: 0.10 },
+        playful_wink:  { wink: 0.90, smirk: 0.46, eyeSquint: 0.26, browL: 0.24, tilt: 0.030, z: 0.09 },
+        quiet_sigh:    { lidDroop: 0.26, smile: 0.10, mouthPress: 0.16, sighPhase: true, z: 0.06 },
+        glance_return: { gazeShift: true, browL: 0.14, smile: 0.14, yaw: 0.34 }
+      };
+
+      // Autonomous waiting micro-expressions, natural saccades & conversational reaction state
+      const expr = {
+        // Active reactive expression (from user message, speech tone, typing, tap, webcam)
+        reactType: "",
+        reactSide: 1,
+        reactIntensity: 0,
+        reactElapsed: 0,
+        reactDuration: 1,
+
+        // Spontaneous unforced waiting beat (idle, listening, thinking)
+        waitType: "",
+        waitSide: 1,
+        waitIntensity: 0,
+        waitElapsed: 0,
+        waitDuration: 1,
+        nextWaitAt: 2.2,
+        recentWaits: [],
+        lastMode: "idle",
+        modeEnteredAt: 0,
+
+        // Human eye saccades (fixate -> quick shift -> hold -> return)
+        sacTargetX: 0,
+        sacTargetY: 0,
+        sacCurX: 0,
+        sacCurY: 0,
+        nextSacAt: 1.4,
+
+        // Listening & typing micro-cues
+        lastTypingAt: 0,
+        prevVoiceIn: 0,
+        listenNodPulse: 0,
+        lastPointerEnterAt: 0
+      };
+
+      function triggerBlink(style) {
+        if (blinkActive || rig.winkLeft > 0.15 || rig.winkRight > 0.15) return;
+        blinkActive = true;
+        blinkProgress = 0;
+        if (style === "slow") {
+          blinkSpeed = 6.8 + Math.random() * 1.2;
+          blinkQueuedDouble = false;
+        } else if (style === "double") {
+          blinkSpeed = 13.5;
+          blinkQueuedDouble = true;
+        } else {
+          blinkSpeed = 10.6 + Math.random() * 1.8;
+          blinkQueuedDouble = false;
+        }
+      }
+
+      function triggerExpression(type, intensity, durationSec, side) {
+        if (!EXPRESSION_PRESETS[type]) return;
+        expr.reactType = type;
+        expr.reactIntensity = Math.max(0.2, Math.min(1.15, typeof intensity === "number" ? intensity : 0.8));
+        expr.reactDuration = Math.max(0.8, typeof durationSec === "number" ? durationSec : 2.3);
+        expr.reactElapsed = 0;
+        expr.reactSide = side === -1 || side === 1 ? side : (Math.random() < 0.5 ? -1 : 1);
+      }
+
+      // Lightweight, zero-latency tone detector so Bust reacts naturally to what is said & asked
+      function inferTextExpression(text, isUser) {
+        const s = (text || "").trim();
+        if (!s) return null;
+        const low = s.toLowerCase();
+
+        if (/\b(haha|hehe|lol|lmao|rofl|funny|joke|hilarious|cheeky|smirk|wink)\b|;\)|:\)|😂|😄/i.test(low)) {
+          return { type: "amused", intensity: isUser ? 0.82 : 0.78, duration: isUser ? 2.4 : 2.8 };
+        }
+        if (/\b(whoa|wow|wait what|no way|omg|really\?!|surpris|astonish|incredible)\b/i.test(low) || /!{2,}/.test(s)) {
+          return { type: "surprised", intensity: 0.72, duration: 1.9 };
+        }
+        if (/\b(sorry|sad|tired|exhaust|hard day|tough|worried|anxious|stress|hurt|miss|unfortunately|apolog)\b/i.test(low)) {
+          return { type: "empathetic", intensity: 0.80, duration: 2.7 };
+        }
+        if (/\b(doubt|skeptic|sure about|seriously|technically|bold claim|actually no|come on|suspicious|unlikely)\b/i.test(low)) {
+          return { type: "skeptical", intensity: 0.76, duration: 2.5 };
+        }
+        if (/\b(hello|hi\b|hey\b|good morning|good evening|nice to|lovely|thank|thanks|glad|welcome|appreciate|pleasure)\b/i.test(low)) {
+          return { type: "warm_smile", intensity: 0.82, duration: 2.5 };
+        }
+        if (/\?/.test(s) || /^(why|how|what|who|where|when|do you|can you|could you|would you|are you|is it)\b/i.test(low)) {
+          return { type: "curious", intensity: isUser ? 0.78 : 0.72, duration: 2.4 };
+        }
+        if (/\b(hmm+|wonder|interesting|fascinat|suppose|perhaps|maybe|consider|depends|honestly|imagine|curious|tricky)\b/i.test(low)) {
+          return { type: "thoughtful", intensity: 0.72, duration: 2.6 };
+        }
+        if (/!/.test(s)) {
+          return { type: "intrigued", intensity: 0.72, duration: 2.2 };
+        }
+        if (isUser) {
+          return Math.random() < 0.55
+            ? { type: "acknowledge", intensity: 0.70, duration: 1.7 }
+            : { type: "thoughtful", intensity: 0.62, duration: 2.2 };
+        }
+        // Subtle conversational variety on neutral spoken sentences
+        const roll = Math.random();
+        if (roll < 0.30) return { type: "warm_smile", intensity: 0.52, duration: 2.3 };
+        if (roll < 0.55) return { type: "thoughtful", intensity: 0.48, duration: 2.4 };
+        if (roll < 0.75) return { type: "deadpan", intensity: 0.45, duration: 2.1 };
+        return { type: "acknowledge", intensity: 0.52, duration: 1.9 };
+      }
 
       // Real-time local webcam body-language & playful mimicry state
       const vision = {
@@ -1420,7 +1549,16 @@
 
         if (sx < 0 || sx >= 1 || sy < 0 || sy >= 1) return ambient;
 
-        // 2. Articulated Mouth & Jaw Drop (centered on portrait lip line: nx=0.50, ny=0.655)
+        // 1b. Subtle 3D inner-face parallax yaw (gives real volumetric turn without distorting silhouette)
+        if (Math.abs(rig.headYaw) > 0.005 && sy > 0.16 && sy < 0.85) {
+          const yd = Math.hypot((sx - 0.50) / 0.29, (sy - 0.50) / 0.34);
+          if (yd < 1.0) {
+            const yw = 0.5 * (1 + Math.cos(Math.PI * yd));
+            sx -= rig.headYaw * 0.019 * yw;
+          }
+        }
+
+        // 2. Articulated Mouth, Jaw Drop, Warm/Speaking Smile, Smirk, Lip Press & Lateral Shift
         const mouthY = 0.655;
         const jawDrop = rig.jawOpen * 0.052; // chin & lower lip physically drop downward
 
@@ -1430,7 +1568,7 @@
           const mBot = mouthY + jawDrop * 0.88;
           const mCy = (mTop + mBot) * 0.5;
           const mRy = Math.max(0.004, (mBot - mTop) * 0.5);
-          const mRx = 0.112 * (1 + rig.mouthWide * 0.32);
+          const mRx = 0.112 * (1 + rig.mouthWide * 0.32 + Math.max(0, rig.smile) * 0.08);
           const mdx = (sx - 0.50) / mRx;
           const mdy = (sy - mCy) / mRy;
           const md2 = mdx * mdx + mdy * mdy;
@@ -1454,55 +1592,123 @@
               sy -= jawDrop * hWeight * vFade;
             }
           }
-        } else if ((rig.smile > 0.02 || Math.abs(rig.smirk) > 0.02) && sy > 0.60 && sy < 0.71) {
-          // Warm smile + asymmetric cheeky smirk on left/right mouth corners
-          const leftC = Math.hypot((sx - 0.39) / 0.072, (sy - 0.655) / 0.038);
-          const rightC = Math.hypot((sx - 0.61) / 0.072, (sy - 0.655) / 0.038);
+        }
+
+        // Subtle lateral thinking shift & lip press (attenuated cleanly when jaw opens)
+        const closedWeight = Math.max(0, 1 - rig.jawOpen * 1.45);
+        if (closedWeight > 0.05 && (Math.abs(rig.mouthShift) > 0.015 || rig.mouthPress > 0.015) && sy > 0.59 && sy < 0.72) {
+          const md = Math.hypot((sx - 0.50) / 0.155, (sy - mouthY) / 0.055);
+          if (md < 1.0) {
+            const mw = 0.5 * (1 + Math.cos(Math.PI * md)) * closedWeight;
+            if (Math.abs(rig.mouthShift) > 0.015) {
+              sx -= rig.mouthShift * 0.014 * mw;
+            }
+            if (rig.mouthPress > 0.015) {
+              sx += (sx - 0.50) * rig.mouthPress * 0.085 * mw;
+              sy += (sy - mouthY) * rig.mouthPress * 0.12 * mw;
+            }
+          }
+        }
+
+        // Warm smile, subtle empathetic softening & asymmetric smirk (blends naturally even while speaking!)
+        const exprMouthWeight = Math.max(0.28, 1 - rig.jawOpen * 0.68);
+        if ((Math.abs(rig.smile) > 0.015 || Math.abs(rig.smirk) > 0.015) && sy > 0.60 && sy < 0.715) {
+          const leftC = Math.hypot((sx - 0.39) / 0.075, (sy - mouthY) / 0.040);
+          const rightC = Math.hypot((sx - 0.61) / 0.075, (sy - mouthY) / 0.040);
+          const smileLift = rig.smile >= 0 ? rig.smile * 0.0135 : rig.smile * 0.0085;
           if (leftC < 1.0) {
-            const cw = 0.5 * (1 + Math.cos(Math.PI * leftC));
-            const lift = rig.smile * 0.013 + Math.max(0, -rig.smirk) * 0.016 - Math.max(0, rig.smirk) * 0.003;
+            const cw = 0.5 * (1 + Math.cos(Math.PI * leftC)) * exprMouthWeight;
+            const lift = smileLift + Math.max(0, -rig.smirk) * 0.015 - Math.max(0, rig.smirk) * 0.003;
             sy += lift * cw;
           }
           if (rightC < 1.0) {
-            const cw = 0.5 * (1 + Math.cos(Math.PI * rightC));
-            const lift = rig.smile * 0.013 + Math.max(0, rig.smirk) * 0.016 - Math.max(0, -rig.smirk) * 0.003;
+            const cw = 0.5 * (1 + Math.cos(Math.PI * rightC)) * exprMouthWeight;
+            const lift = smileLift + Math.max(0, rig.smirk) * 0.015 - Math.max(0, -rig.smirk) * 0.003;
             sy += lift * cw;
           }
         }
 
-        // 3. Independent Left & Right Eyebrow Expression (allows cheeky one-brow raises!)
-        if ((Math.abs(rig.browLeft) > 0.01 || Math.abs(rig.browRight) > 0.01) && sy > 0.30 && sy < 0.44) {
+        // 2b. Subtle Duchenne cheek lift so genuine smiles & amused squints ripple naturally across the face
+        const cheekLift = Math.min(1, Math.max(0, rig.smile) * 0.52 + rig.eyeSquint * 0.68 + Math.abs(rig.smirk) * 0.22);
+        if (cheekLift > 0.04 && sy > 0.48 && sy < 0.62) {
+          const leftCh = Math.hypot((sx - 0.355) / 0.088, (sy - 0.552) / 0.055);
+          const rightCh = Math.hypot((sx - 0.645) / 0.088, (sy - 0.552) / 0.055);
+          if (leftCh < 1.0) {
+            const w = 0.5 * (1 + Math.cos(Math.PI * leftCh));
+            const sideBias = rig.smirk < 0 ? 1.15 : (rig.smirk > 0 ? 0.85 : 1.0);
+            sy += cheekLift * sideBias * 0.0085 * w;
+          }
+          if (rightCh < 1.0) {
+            const w = 0.5 * (1 + Math.cos(Math.PI * rightCh));
+            const sideBias = rig.smirk > 0 ? 1.15 : (rig.smirk < 0 ? 0.85 : 1.0);
+            sy += cheekLift * sideBias * 0.0085 * w;
+          }
+        }
+
+        // 3. Independent Left & Right Eyebrow Arch + Glabellar Inner-Brow Knit/Furrow
+        if ((Math.abs(rig.browLeft) > 0.01 || Math.abs(rig.browRight) > 0.01 || rig.browFurrow > 0.015) && sy > 0.30 && sy < 0.44) {
           const leftB = Math.hypot((sx - 0.37) / 0.135, (sy - 0.375) / 0.050);
           const rightB = Math.hypot((sx - 0.63) / 0.135, (sy - 0.375) / 0.050);
           if (leftB < 1.0 && Math.abs(rig.browLeft) > 0.01) {
             const bw = 0.5 * (1 + Math.cos(Math.PI * leftB));
-            sy += rig.browLeft * 0.022 * bw;
+            sy += rig.browLeft * 0.021 * bw;
           }
           if (rightB < 1.0 && Math.abs(rig.browRight) > 0.01) {
             const bw = 0.5 * (1 + Math.cos(Math.PI * rightB));
-            sy += rig.browRight * 0.022 * bw;
+            sy += rig.browRight * 0.021 * bw;
+          }
+          if (rig.browFurrow > 0.015) {
+            const innerL = Math.hypot((sx - 0.445) / 0.068, (sy - 0.378) / 0.036);
+            const innerR = Math.hypot((sx - 0.555) / 0.068, (sy - 0.378) / 0.036);
+            if (innerL < 1.0) {
+              const fw = 0.5 * (1 + Math.cos(Math.PI * innerL));
+              sy -= rig.browFurrow * 0.011 * fw;
+              sx -= rig.browFurrow * 0.008 * fw;
+            }
+            if (innerR < 1.0) {
+              const fw = 0.5 * (1 + Math.cos(Math.PI * innerR));
+              sy -= rig.browFurrow * 0.011 * fw;
+              sx += rig.browFurrow * 0.008 * fw;
+            }
           }
         }
 
-        // 4. Natural Eyelid Blink, Playful Right-Eye Wink & Gaze Lock (eyes at (0.37, 0.432) & (0.63, 0.432))
-        if (sy > 0.395 && sy < 0.468) {
-          const leftE = Math.hypot((sx - 0.37) / 0.072, (sy - 0.432) / 0.025);
-          const rightE = Math.hypot((sx - 0.63) / 0.072, (sy - 0.432) / 0.025);
+        // 4. Natural Eyelid Blink, Left/Right Wink, Relaxed/Wide Lids, Duchenne Lower-Lid Rise & Gaze
+        // Keep the dark glasses top rim (ny ~0.415) razor-crisp; animate lids cleanly inside the eye opening
+        if (sy > 0.414 && sy < 0.476) {
+          const leftE = Math.hypot((sx - 0.372) / 0.068, (sy - 0.440) / 0.024);
+          const rightE = Math.hypot((sx - 0.628) / 0.068, (sy - 0.440) / 0.024);
           const isLeft = leftE < rightE;
           const eDist = isLeft ? leftE : rightE;
 
           if (eDist < 1.0) {
-            const lidClose = isLeft ? blinkProgress : Math.max(blinkProgress, rig.winkRight);
-            if (lidClose > 0.08) {
-              // Upper eyelid sweeps down across eye opening, leaving a crisp closed lash crease
-              const lidY = 0.409 + lidClose * 0.033;
-              if (sy < lidY - 0.006) {
+            const winkAmt = isLeft ? rig.winkLeft : rig.winkRight;
+            const fullClose = Math.max(blinkProgress, winkAmt);
+            if (fullClose > 0.08 && sy >= 0.420) {
+              // Upper eyelid sweeps down across eye opening during blink/wink, leaving a crisp lash crease
+              const lidY = 0.420 + fullClose * 0.027;
+              if (sy < lidY - 0.005) {
                 return applyDepthTone(2, ambient); // smooth eyelid skin tone
-              } else if (sy <= lidY + 0.005) {
+              } else if (sy <= lidY + 0.004) {
                 return applyDepthTone(8, ambient); // crisp closed lash line
               }
+            } else {
+              // Subtle relaxed/heavy upper-lid droop or wide-eyed lift via clean warp (never clips glasses!)
+              const upperWarp = rig.lidDroop * 0.015 + rig.eyeSquint * 0.005;
+              if (Math.abs(upperWarp) > 0.0008 && sy < 0.446) {
+                sy -= upperWarp * (1 - eDist);
+              }
             }
-            // Expressive iris gaze shift so eye-contact lock is clearly readable
+
+            // Duchenne lower-eyelid crinkle rise (key to unforced, genuine smiles & scrutiny)
+            if (sy > 0.440) {
+              const lowerLift = Math.min(1, rig.eyeSquint + Math.max(0, rig.smile) * 0.32 + winkAmt * 0.45);
+              if (lowerLift > 0.05) {
+                sy += lowerLift * 0.013 * (1 - eDist);
+              }
+            }
+
+            // Expressive iris gaze shift so eye-contact lock & natural saccades are clearly readable
             if (Math.abs(rig.gazeX) > 0.0005 || Math.abs(rig.gazeY) > 0.0005) {
               sx -= rig.gazeX * (1 - eDist);
               sy -= rig.gazeY * (1 - eDist);
@@ -1642,9 +1848,253 @@
         drawAll();
       }
 
-      // Advance facial rig kinematics at ~20fps so talking, blinking, nodding & camera reactions look alive
+      // Smooth human onset/hold/release envelope (0 -> 1 -> 0 without mechanical snapping)
+      function exprEnvelope(u) {
+        if (u <= 0 || u >= 1) return 0;
+        if (u < 0.22) {
+          const k = u / 0.22;
+          return 1 - Math.pow(1 - k, 2.3);
+        }
+        if (u < 0.58) {
+          return 1.0 - Math.sin(((u - 0.22) / 0.36) * Math.PI) * 0.04;
+        }
+        const k = (u - 0.58) / 0.42;
+        return 0.5 * (1 + Math.cos(Math.PI * k));
+      }
+
+      function applyExpressionLayer(target, name, side, weight, progress) {
+        const p = EXPRESSION_PRESETS[name];
+        if (!p || weight <= 0.002) return;
+        const s = side < 0 ? -1 : 1;
+
+        if (p.smile) target.smile += p.smile * weight;
+        if (p.smirk) target.smirk += p.smirk * s * weight;
+        if (p.mouthShift) target.mouthShift += p.mouthShift * s * weight;
+        if (p.mouthPress) target.mouthPress += p.mouthPress * weight;
+        if (p.browFurrow) target.browFurrow += p.browFurrow * weight;
+        if (p.eyeSquint) target.eyeSquint += p.eyeSquint * weight;
+        if (p.lidDroop) target.lidDroop += p.lidDroop * weight;
+        if (p.tilt) target.tilt += p.tilt * s * weight;
+        if (p.yaw) target.yaw += p.yaw * s * weight;
+        if (p.z) target.z += p.z * weight;
+        if (p.dy) target.dy += p.dy * weight;
+        if (p.gazeX) target.gazeX += p.gazeX * s * weight;
+        if (p.gazeY) target.gazeY += p.gazeY * weight;
+
+        // Mirror asymmetric brow arches cleanly by `side`
+        const bL = p.browL || 0;
+        const bR = p.browR || 0;
+        if (bL || bR) {
+          target.browL += (s > 0 ? bL : bR) * weight;
+          target.browR += (s > 0 ? bR : bL) * weight;
+        }
+
+        if (p.wink) {
+          const wVal = Math.min(1, p.wink * weight * 1.15);
+          if (s > 0) target.winkR = Math.max(target.winkR, wVal);
+          else target.winkL = Math.max(target.winkL, wVal);
+        }
+
+        if (p.nodAmp) {
+          target.dy += Math.sin(progress * Math.PI * 2.0) * p.nodAmp * weight;
+        }
+
+        if (p.jawHint && headMode !== "talking" && progress < 0.52) {
+          const jw = Math.sin((progress / 0.52) * Math.PI) * weight;
+          target.jaw = Math.max(target.jaw, p.jawHint * jw);
+          target.wide -= 0.14 * jw;
+        }
+
+        if (p.sighPhase) {
+          // Gentle inhale lift on first 34%, soft relaxed exhale settle on remaining 66%
+          if (progress < 0.34) {
+            const inh = Math.sin((progress / 0.34) * Math.PI);
+            target.dy -= 0.0055 * inh * weight;
+            target.z += 0.06 * inh * weight;
+          } else {
+            const exh = Math.sin(((progress - 0.34) / 0.66) * Math.PI);
+            target.dy += 0.0075 * exh * weight;
+            target.lidDroop += 0.18 * exh * weight;
+            target.z -= 0.05 * exh * weight;
+          }
+        }
+
+        if (p.gazeShift) {
+          // Look softly off-axis, pause briefly, then return smoothly to eye contact
+          if (progress < 0.58) {
+            const away = Math.sin((progress / 0.58) * Math.PI);
+            target.gazeX += s * 0.028 * away * weight;
+            target.gazeY -= 0.005 * away * weight;
+            target.yaw += s * 0.32 * away * weight;
+            target.tilt += s * 0.020 * away * weight;
+          } else {
+            const back = Math.sin(((progress - 0.58) / 0.42) * Math.PI);
+            target.smile += 0.16 * back * weight;
+            target.eyeSquint += 0.14 * back * weight;
+            target.browL += 0.14 * back * weight;
+            target.browR += 0.14 * back * weight;
+          }
+        }
+      }
+
+      function stepAutonomousExpressions(dt, nowMs) {
+        const isTypingNow = (nowMs - expr.lastTypingAt) < 1800;
+
+        // Detect behavioral mode transitions so waiting beats feel timely & unforced
+        if (expr.lastMode !== headMode) {
+          expr.lastMode = headMode;
+          expr.modeEnteredAt = animTime;
+          expr.waitType = "";
+          if (headMode === "thinking") {
+            expr.nextWaitAt = animTime + 0.55 + Math.random() * 0.45;
+            expr.nextSacAt = animTime + 0.20;
+          } else if (headMode === "listening") {
+            expr.nextWaitAt = animTime + 2.2 + Math.random() * 2.0;
+            expr.nextSacAt = animTime + 0.6;
+          } else if (headMode === "idle") {
+            expr.nextWaitAt = animTime + 3.4 + Math.random() * 3.2;
+            expr.nextSacAt = animTime + 1.0 + Math.random() * 1.0;
+          }
+        }
+
+        // Advance active reactive expression
+        if (expr.reactType) {
+          expr.reactElapsed += dt;
+          if (expr.reactElapsed >= expr.reactDuration) {
+            expr.reactType = "";
+            expr.reactElapsed = 0;
+          }
+        }
+
+        // Advance active autonomous waiting beat
+        if (expr.waitType) {
+          expr.waitElapsed += dt;
+          if (expr.waitElapsed >= expr.waitDuration) {
+            expr.waitType = "";
+            expr.waitElapsed = 0;
+            if (headMode === "thinking") {
+              expr.nextWaitAt = animTime + 0.7 + Math.random() * 0.9;
+            } else if (headMode === "listening") {
+              expr.nextWaitAt = animTime + 3.2 + Math.random() * 2.6;
+            } else {
+              expr.nextWaitAt = animTime + 4.4 + Math.random() * 4.6;
+            }
+          }
+        } else if (
+          headMode !== "talking" &&
+          animTime >= expr.nextWaitAt &&
+          !expr.reactType &&
+          vision.teasePulse < 0.08
+        ) {
+          let pool;
+          let minDur, maxDur, minInt, maxInt;
+          if (headMode === "thinking") {
+            pool = ["thoughtful", "ponder", "curious", "skeptical", "glance_return"];
+            minDur = 1.9; maxDur = 2.9; minInt = 0.56; maxInt = 0.80;
+          } else if (headMode === "listening") {
+            pool = ["warm_smile", "curious", "acknowledge", "intrigued", "thoughtful"];
+            minDur = 2.1; maxDur = 3.1; minInt = 0.46; maxInt = 0.70;
+          } else {
+            pool = ["quiet_sigh", "ponder", "warm_smile", "curious", "glance_return", "amused", "deadpan"];
+            minDur = 2.8; maxDur = 4.4; minInt = 0.48; maxInt = 0.76;
+          }
+          const filtered = pool.filter((k) => !expr.recentWaits.includes(k));
+          const choices = filtered.length ? filtered : pool;
+          const pick = choices[Math.floor(Math.random() * choices.length)];
+          expr.waitType = pick;
+          expr.waitSide = Math.random() < 0.5 ? -1 : 1;
+          expr.waitIntensity = minInt + Math.random() * (maxInt - minInt);
+          expr.waitDuration = minDur + Math.random() * (maxDur - minDur);
+          expr.waitElapsed = 0;
+          expr.recentWaits.push(pick);
+          if (expr.recentWaits.length > 2) expr.recentWaits.shift();
+
+          // Occasionally pair a contemplative beat with a gentle natural blink
+          if ((pick === "quiet_sigh" || pick === "ponder" || pick === "glance_return") && Math.random() < 0.55) {
+            triggerBlink(pick === "quiet_sigh" ? "slow" : "normal");
+          }
+        }
+
+        // Human eye saccades: fixate -> quick crisp eye shift -> head follows smoothly behind
+        if (animTime >= expr.nextSacAt) {
+          const prevX = expr.sacTargetX;
+          const prevY = expr.sacTargetY;
+          const roll = Math.random();
+
+          if (isTypingNow && headMode !== "talking") {
+            // Glance softly down toward the bottom text box, then check back up at the viewer
+            if (expr.sacTargetY < 0.008 && roll < 0.65) {
+              expr.sacTargetX = (Math.random() - 0.5) * 0.012;
+              expr.sacTargetY = 0.012 + Math.random() * 0.007;
+            } else {
+              expr.sacTargetX = (Math.random() - 0.5) * 0.010;
+              expr.sacTargetY = (Math.random() - 0.5) * 0.005;
+            }
+            expr.nextSacAt = animTime + 1.2 + Math.random() * 1.4;
+          } else if (headMode === "thinking") {
+            if (roll < 0.62) {
+              const s = Math.random() < 0.5 ? -1 : 1;
+              expr.sacTargetX = s * (0.016 + Math.random() * 0.014);
+              expr.sacTargetY = -(0.008 + Math.random() * 0.008);
+            } else {
+              expr.sacTargetX = (Math.random() - 0.5) * 0.014;
+              expr.sacTargetY = (Math.random() - 0.5) * 0.007;
+            }
+            expr.nextSacAt = animTime + 1.0 + Math.random() * 1.4;
+          } else if (headMode === "listening") {
+            if (roll < 0.72) {
+              expr.sacTargetX = (Math.random() - 0.5) * 0.009;
+              expr.sacTargetY = (Math.random() - 0.5) * 0.005;
+            } else {
+              expr.sacTargetX = (Math.random() - 0.5) * 0.020;
+              expr.sacTargetY = (Math.random() - 0.5) * 0.008;
+            }
+            expr.nextSacAt = animTime + 1.3 + Math.random() * 1.8;
+          } else if (headMode === "talking") {
+            if (roll < 0.76) {
+              expr.sacTargetX = (Math.random() - 0.5) * 0.010;
+              expr.sacTargetY = (Math.random() - 0.5) * 0.005;
+            } else {
+              expr.sacTargetX = (Math.random() < 0.5 ? -1 : 1) * (0.014 + Math.random() * 0.010);
+              expr.sacTargetY = -0.004 + (Math.random() - 0.5) * 0.006;
+            }
+            expr.nextSacAt = animTime + 1.1 + Math.random() * 1.6;
+          } else {
+            // Calm idle waiting: mostly comfortable eye contact with occasional unhurried glances
+            if (roll < 0.56) {
+              expr.sacTargetX = (Math.random() - 0.5) * 0.008;
+              expr.sacTargetY = (Math.random() - 0.5) * 0.004;
+              expr.nextSacAt = animTime + 2.0 + Math.random() * 2.5;
+            } else if (roll < 0.82) {
+              const s = Math.random() < 0.5 ? -1 : 1;
+              expr.sacTargetX = s * (0.015 + Math.random() * 0.014);
+              expr.sacTargetY = (Math.random() - 0.5) * 0.010;
+              expr.nextSacAt = animTime + 1.4 + Math.random() * 1.8;
+            } else {
+              const s = Math.random() < 0.5 ? -1 : 1;
+              expr.sacTargetX = s * (0.012 + Math.random() * 0.012);
+              expr.sacTargetY = -(0.007 + Math.random() * 0.007);
+              expr.nextSacAt = animTime + 1.5 + Math.random() * 1.7;
+            }
+          }
+
+          // Humans often blink synchronously on larger gaze shifts
+          if (Math.hypot(expr.sacTargetX - prevX, expr.sacTargetY - prevY) > 0.017 && Math.random() < 0.42) {
+            triggerBlink("normal");
+          }
+        }
+
+        // Crisp saccadic eye motion (eyes move faster than head follow)
+        const sacRate = Math.min(1, dt * 15.5);
+        expr.sacCurX += (expr.sacTargetX - expr.sacCurX) * sacRate;
+        expr.sacCurY += (expr.sacTargetY - expr.sacCurY) * sacRate;
+        expr.listenNodPulse = Math.max(0, expr.listenNodPulse - dt * 1.15);
+      }
+
+      // Advance facial rig kinematics at ~20fps so talking, waiting, blinking, nodding & reactions feel natural
       function stepRig(dt) {
         animTime += dt;
+        const nowMs = Date.now();
 
         // Decay transient gesture & playful mimicry pulses smoothly
         vision.nodPulse = Math.max(0, vision.nodPulse - dt * 0.72);
@@ -1652,125 +2102,194 @@
         vision.wavePulse = Math.max(0, vision.wavePulse - dt * 0.52);
         vision.startlePulse = Math.max(0, vision.startlePulse - dt * 0.82);
         vision.mimicBoost = Math.max(0, vision.mimicBoost - dt * 0.36);
-        vision.teasePulse = Math.max(0, vision.teasePulse - dt * 0.55);
+        vision.teasePulse = Math.max(0, vision.teasePulse - dt * 0.52);
         vision.eyeLockPulse = Math.max(0, vision.eyeLockPulse - dt * 0.75);
 
-        // Natural blinking (suppress full blink during a deliberate one-eyed wink)
-        if (!blinkActive && animTime >= nextBlinkAt && rig.winkRight < 0.15) {
-          blinkActive = true;
-          blinkProgress = 0;
+        // Step autonomous waiting beats, reactive expressions, and human eye saccades
+        stepAutonomousExpressions(dt, nowMs);
+
+        // Natural blinking with occasional slow relaxed blinks & crisp double-blinks
+        if (!blinkActive && animTime >= nextBlinkAt && rig.winkRight < 0.15 && rig.winkLeft < 0.15) {
+          const r = Math.random();
+          if (r < 0.14) {
+            triggerBlink("double");
+          } else if (r < 0.34 && (headMode === "idle" || headMode === "thinking")) {
+            triggerBlink("slow");
+          } else {
+            triggerBlink("normal");
+          }
         }
         if (blinkActive) {
-          blinkProgress += dt * 11.5; // ~175ms blink cycle
+          blinkProgress += dt * blinkSpeed;
           if (blinkProgress >= 2.0) {
             blinkActive = false;
             blinkProgress = 0;
-            nextBlinkAt = animTime + (headMode === "talking" ? 2.2 : 3.2) + Math.random() * 3.0;
+            if (blinkQueuedDouble) {
+              blinkQueuedDouble = false;
+              nextBlinkAt = animTime + 0.14 + Math.random() * 0.08;
+            } else {
+              nextBlinkAt = animTime + (headMode === "talking" ? 2.1 : 3.0) + Math.random() * 3.4;
+            }
           }
         }
         const effectiveBlink = blinkActive
           ? (blinkProgress <= 1.0 ? blinkProgress : 2.0 - blinkProgress)
           : 0;
 
-        // Target rig poses per behavioral state
-        let tJaw = 0;
-        let tWide = 0;
-        let tSmile = 0;
-        let tSmirk = 0;
-        let tBrowL = 0;
-        let tBrowR = 0;
-        let tWinkR = 0;
-        // Organic slow Z-depth float: gently drifts forward toward the frame and recedes into the dark void
-        let tZ = Math.sin(animTime * 0.42) * 0.22 + Math.sin(animTime * 0.19 + 1.1) * 0.14;
-        let tDx = 0;
-        let tDy = Math.sin(animTime * 1.15) * 0.0035; // gentle breathing
-        let tTilt = Math.sin(animTime * 0.55) * 0.008;
-        let tGazeX = 0;
-        let tGazeY = 0;
+        // Target rig pose accumulator (layered cleanly across baseline, waiting beats, reactions & camera)
+        const t = {
+          jaw: 0,
+          wide: 0,
+          smile: 0,
+          smirk: 0,
+          mouthShift: 0,
+          mouthPress: 0,
+          browL: 0,
+          browR: 0,
+          browFurrow: 0,
+          winkL: 0,
+          winkR: 0,
+          eyeSquint: 0,
+          lidDroop: 0,
+          // Organic slow Z-depth float: gently drifts forward toward the frame and recedes into the dark void
+          z: Math.sin(animTime * 0.38) * 0.18 + Math.sin(animTime * 0.17 + 1.1) * 0.12,
+          dx: Math.sin(animTime * 0.29 + 0.7) * 0.004,
+          dy: Math.sin(animTime * 1.08) * 0.0032 + Math.sin(animTime * 0.43 + 1.9) * 0.0014, // unhurried natural breath
+          tilt: Math.sin(animTime * 0.48) * 0.007 + Math.sin(animTime * 0.21 + 2.3) * 0.005,
+          yaw: 0,
+          gazeX: 0,
+          gazeY: 0
+        };
 
         sampleMicLevel();
         sampleTtsLevel();
         speechActivityPulse = Math.max(0, speechActivityPulse - dt * 1.45);
 
         // Gently relax manual scroll-wheel Z offset after ~6s of idle scrolling
-        if (Math.abs(pointer.wheelZ) > 0.002 && Date.now() - pointer.wheelLastAt > 6000) {
+        if (Math.abs(pointer.wheelZ) > 0.002 && nowMs - pointer.wheelLastAt > 6000) {
           pointer.wheelZ *= Math.max(0, 1 - dt * 0.35);
         }
-        tZ += pointer.wheelZ;
+        t.z += pointer.wheelZ;
+
+        // Subtle organic baseline mood ebb so pure stillness feels human, not frozen
+        const calmDrift = Math.sin(animTime * 0.13 + 0.5);
+        const isTypingNow = (nowMs - expr.lastTypingAt) < 1800;
 
         if (headMode === "listening") {
           const voiceIn = Math.max(micLevel, speechActivityPulse * 0.55);
-          const b = 0.26 + Math.sin(animTime * 1.8) * 0.08 + voiceIn * 0.34;
-          tBrowL = b;
-          tBrowR = b;
-          tZ += 0.20 + voiceIn * 0.14; // leans slightly forward to listen
-          tTilt = 0.022 + Math.sin(animTime * 0.9) * 0.006 + voiceIn * 0.014;
-          tDy = -0.004 + Math.sin(animTime * 1.4) * 0.003 + voiceIn * Math.sin(animTime * 5.2) * 0.006;
-          tSmile = voiceIn * 0.22;
+          // Trigger gentle empathetic micro-nod when a spoken phrase finishes
+          if (expr.prevVoiceIn > 0.26 && voiceIn < 0.12 && expr.listenNodPulse < 0.15) {
+            expr.listenNodPulse = 0.85;
+          }
+          expr.prevVoiceIn = voiceIn;
+
+          const b = 0.14 + Math.sin(animTime * 1.4) * 0.05 + voiceIn * 0.28;
+          t.browL = b;
+          t.browR = b * 0.92;
+          t.eyeSquint += 0.10 + voiceIn * 0.12;
+          t.z += 0.16 + voiceIn * 0.12 + (isTypingNow ? 0.08 : 0);
+          t.tilt += 0.018 + Math.sin(animTime * 0.75) * 0.006 + voiceIn * 0.012;
+          t.dy += -0.003 + voiceIn * Math.sin(animTime * 4.6) * 0.005;
+          t.smile += 0.08 + voiceIn * 0.18;
+          if (expr.listenNodPulse > 0.02) {
+            t.dy += Math.sin(expr.listenNodPulse * Math.PI * 2) * 0.010 * expr.listenNodPulse;
+            t.smile += 0.18 * expr.listenNodPulse;
+          }
+          if (isTypingNow) {
+            t.browFurrow += 0.14;
+            t.browL += 0.10;
+          }
         } else if (headMode === "thinking") {
-          const b = 0.45 + Math.sin(animTime * 2.2) * 0.14;
-          tBrowL = b * 1.08;
-          tBrowR = b * 0.72;
-          tZ -= 0.22; // drifts slightly backwards into thoughtful shadow
-          tTilt = -0.024 + Math.sin(animTime * 1.1) * 0.010;
-          tGazeX = 0.014 * Math.sin(animTime * 0.8 + 0.6);
-          tGazeY = -0.007;
-          tDx = Math.sin(animTime * 0.85) * 0.007;
+          const b = 0.16 + Math.sin(animTime * 1.35) * 0.07;
+          t.browL = b * 1.05;
+          t.browR = b * 0.65;
+          t.browFurrow += 0.24 + Math.sin(animTime * 0.9) * 0.08;
+          t.mouthPress += 0.18;
+          t.lidDroop += 0.08;
+          t.z -= 0.16;
+          t.tilt += -0.016 + Math.sin(animTime * 0.85) * 0.009;
+          t.dx += Math.sin(animTime * 0.65) * 0.006;
         } else if (headMode === "talking") {
           // Real-time acoustic waveform lip-sync when Gemini neural voice is playing,
           // with smooth procedural formant fallback while buffering or using browser voice
           speechKick = Math.max(0, speechKick - dt * 3.8);
           if (isPlayingNeural) {
             const voiceAmp = Math.min(1, ttsLevel * 1.25);
-            tJaw = voiceAmp > 0.04 ? Math.min(1, voiceAmp * 0.92 + 0.06) : 0.02;
-            tWide = Math.sin(animTime * 7.2 + voiceAmp * 2.8) * (0.14 + voiceAmp * 0.28);
-            const b = 0.18 + voiceAmp * 0.56 + Math.max(0, Math.sin(animTime * 2.4)) * 0.16;
-            tBrowL = b;
-            tBrowR = b * 0.94;
-            tZ += 0.14 + voiceAmp * 0.12;
-            tDx = Math.sin(animTime * 1.7) * 0.011;
-            tDy = Math.sin(animTime * 3.2) * 0.008 + voiceAmp * 0.009;
-            tTilt = Math.sin(animTime * 1.35) * 0.030;
-            tGazeX = Math.sin(animTime * 1.0) * 0.006;
+            t.jaw = voiceAmp > 0.04 ? Math.min(1, voiceAmp * 0.92 + 0.06) : 0.02;
+            t.wide = Math.sin(animTime * 7.2 + voiceAmp * 2.8) * (0.14 + voiceAmp * 0.28);
+            const b = 0.12 + voiceAmp * 0.44 + Math.max(0, Math.sin(animTime * 2.1)) * 0.12;
+            t.browL = b;
+            t.browR = b * 0.92;
+            t.eyeSquint += voiceAmp * 0.14;
+            t.z += 0.12 + voiceAmp * 0.11;
+            t.dx += Math.sin(animTime * 1.55) * 0.010;
+            t.dy += Math.sin(animTime * 2.9) * 0.007 + voiceAmp * 0.008;
+            t.tilt += Math.sin(animTime * 1.22) * 0.026;
+            t.yaw += Math.sin(animTime * 0.95 + 0.4) * 0.14;
           } else {
             const s1 = 0.5 + 0.5 * Math.sin(animTime * 13.5);
             const s2 = 0.5 + 0.5 * Math.sin(animTime * 8.3 + 1.4);
             const phraseGate = 0.35 + 0.65 * Math.max(0, Math.sin(animTime * 2.6 + 0.3));
             const cadence = (s1 * 0.55 + s2 * 0.45) * phraseGate;
 
-            tJaw = Math.min(1, Math.max(0.06, cadence * 0.78 + speechKick * 0.55));
-            tWide = Math.sin(animTime * 6.4 + speechVowel) * 0.38;
-            const b = 0.22 + Math.max(0, Math.sin(animTime * 3.1)) * 0.52 + speechKick * 0.25;
-            tBrowL = b;
-            tBrowR = b;
-            tZ += 0.14 + speechKick * 0.10;
-            tDx = Math.sin(animTime * 1.9) * 0.011;
-            tDy = Math.sin(animTime * 3.7) * 0.010 + speechKick * 0.006;
-            tTilt = Math.sin(animTime * 1.45) * 0.032;
-            tGazeX = Math.sin(animTime * 1.1) * 0.006;
+            t.jaw = Math.min(1, Math.max(0.06, cadence * 0.78 + speechKick * 0.55));
+            t.wide = Math.sin(animTime * 6.4 + speechVowel) * 0.38;
+            const b = 0.16 + Math.max(0, Math.sin(animTime * 2.8)) * 0.42 + speechKick * 0.22;
+            t.browL = b;
+            t.browR = b * 0.94;
+            t.eyeSquint += speechKick * 0.14;
+            t.z += 0.12 + speechKick * 0.09;
+            t.dx += Math.sin(animTime * 1.75) * 0.010;
+            t.dy += Math.sin(animTime * 3.4) * 0.009 + speechKick * 0.005;
+            t.tilt += Math.sin(animTime * 1.32) * 0.028;
+            t.yaw += Math.sin(animTime * 1.02 + 0.6) * 0.14;
           }
         } else {
-          // Calm alive idle with occasional subtle gaze drift
-          tGazeX = Math.sin(animTime * 0.35) * 0.004;
+          // Relaxed, unforced idle waiting baseline (soft relaxed lids, tiny warmth ebb)
+          t.lidDroop += 0.06 + Math.max(0, -calmDrift) * 0.06;
+          t.smile += Math.max(0, calmDrift) * 0.09;
+          t.eyeSquint += Math.max(0, calmDrift) * 0.06;
         }
 
-        // Subtle cursor reaction: eyes, slight head turn/tilt, and gentle Z-pull toward pointer
+        // Layer human eye saccades + subtle eyes-lead-head-follows yaw (attenuated when cursor/camera actively leads)
+        const sacWeight = vision.active ? 0.32 : (pointer.active ? 0.45 : 1.0);
+        t.gazeX += expr.sacCurX * sacWeight;
+        t.gazeY += expr.sacCurY * sacWeight;
+        t.yaw += expr.sacCurX * 8.5 * sacWeight;
+
+        // Layer spontaneous waiting micro-expression beat
+        if (expr.waitType) {
+          const u = Math.min(1, expr.waitElapsed / expr.waitDuration);
+          const env = exprEnvelope(u) * expr.waitIntensity;
+          applyExpressionLayer(t, expr.waitType, expr.waitSide, env, u);
+        }
+
+        // Layer reactive expression (user message, spoken sentence tone, tap, or event)
+        if (expr.reactType) {
+          const u = Math.min(1, expr.reactElapsed / expr.reactDuration);
+          const env = exprEnvelope(u) * expr.reactIntensity;
+          applyExpressionLayer(t, expr.reactType, expr.reactSide, env, u);
+        }
+
+        // Subtle cursor reaction: eyes, gentle 3D yaw/tilt, and Z-pull toward pointer
         if (pointer.active) {
-          const cursorWeight = vision.active ? 0.38 : 1.0;
+          const cursorWeight = vision.active ? 0.36 : 1.0;
           const parallax = 1 + rig.headZ * 0.28;
-          tGazeX += pointer.nx * 0.026 * cursorWeight;
-          tGazeY += pointer.ny * 0.014 * cursorWeight;
-          tDx += pointer.nx * 0.024 * cursorWeight * parallax;
-          tDy += pointer.ny * 0.013 * cursorWeight * parallax;
-          tTilt += pointer.nx * 0.038 * cursorWeight;
+          t.gazeX += pointer.nx * 0.024 * cursorWeight;
+          t.gazeY += pointer.ny * 0.013 * cursorWeight;
+          t.dx += pointer.nx * 0.022 * cursorWeight * parallax;
+          t.dy += pointer.ny * 0.012 * cursorWeight * parallax;
+          t.tilt += pointer.nx * 0.034 * cursorWeight;
+          t.yaw += pointer.nx * 0.36 * cursorWeight;
 
           // Hovering close to the face draws Bust forward; edges let it recede slightly back
-          tZ += (pointer.prox * 0.32 - (1 - pointer.prox) * 0.16) * cursorWeight;
-          if (pointer.prox > 0.25 && headMode === "idle") {
-            const p = (pointer.prox - 0.25) / 0.75;
-            tBrowL += p * 0.22 * cursorWeight;
-            tBrowR += p * 0.14 * cursorWeight;
-            tSmile += p * 0.16 * cursorWeight;
+          t.z += (pointer.prox * 0.28 - (1 - pointer.prox) * 0.14) * cursorWeight;
+          if (pointer.prox > 0.28 && headMode === "idle") {
+            const p = (pointer.prox - 0.28) / 0.72;
+            t.browL += p * 0.16 * cursorWeight;
+            t.browR += p * 0.10 * cursorWeight;
+            t.smile += p * 0.14 * cursorWeight;
+            t.eyeSquint += p * 0.12 * cursorWeight;
           }
         }
 
@@ -1786,170 +2305,174 @@
           const tiltWeight = vision.active ? 0.35 : 1.0;
           const tx = tilt.x + tilt.jostleX * 0.45;
           const ty = tilt.y + tilt.jostleY * 0.45;
-          tGazeX += tx * 0.016 * tiltWeight;
-          tGazeY += ty * 0.010 * tiltWeight;
-          tDx += tx * 0.026 * tiltWeight;
-          tDy += ty * 0.018 * tiltWeight;
-          tTilt += tx * 0.048 * tiltWeight;
-          tZ += (-ty * 0.24) * tiltWeight;
+          t.gazeX += tx * 0.016 * tiltWeight;
+          t.gazeY += ty * 0.010 * tiltWeight;
+          t.dx += tx * 0.024 * tiltWeight;
+          t.dy += ty * 0.016 * tiltWeight;
+          t.tilt += tx * 0.044 * tiltWeight;
+          t.yaw += tx * 0.34 * tiltWeight;
+          t.z += (-ty * 0.22) * tiltWeight;
         }
 
-        // Layer live webcam watching & playful mimicry cleanly on top of any state
+        // Layer live webcam watching & natural playful mimicry cleanly on top of any state
         if (vision.active) {
           const trackWeight = headMode === "thinking" ? 0.35 : 1.0;
-          const mimicGain = 1 + vision.mimicBoost * 0.65;
+          const mimicGain = 1 + vision.mimicBoost * 0.55;
 
-          // Clear, readable eye-contact lock & playful head-follow
-          tGazeX += vision.lookX * 0.038 * trackWeight;
-          tGazeY += vision.lookY * 0.018 * trackWeight;
-          tDx += vision.lookX * 0.044 * trackWeight * mimicGain;
-          tDy += vision.lookY * 0.024 * trackWeight;
-          tTilt += (vision.lookX * 0.065 + vision.tilt * 0.075) * trackWeight * mimicGain;
+          // Clear, readable eye-contact lock & natural 3D head-follow
+          t.gazeX += vision.lookX * 0.036 * trackWeight;
+          t.gazeY += vision.lookY * 0.017 * trackWeight;
+          t.dx += vision.lookX * 0.040 * trackWeight * mimicGain;
+          t.dy += vision.lookY * 0.022 * trackWeight;
+          t.tilt += (vision.lookX * 0.056 + vision.tilt * 0.068) * trackWeight * mimicGain;
+          t.yaw += vision.lookX * 0.52 * trackWeight;
 
-          // Playful copycat mode: when mirroring your side-tilt or sway, add a cheeky smirk & brow
+          // Playful copycat mode: softer, unforced smirk & brow raise
           if (vision.mimicBoost > 0.15) {
             const side = vision.lookX >= 0 ? 1 : -1;
-            tZ += 0.16 * vision.mimicBoost;
-            tSmirk += side * 0.72 * vision.mimicBoost;
+            t.z += 0.14 * vision.mimicBoost;
+            t.smirk += side * 0.54 * vision.mimicBoost;
+            t.eyeSquint += 0.24 * vision.mimicBoost;
             if (side > 0) {
-              tBrowR += 0.68 * vision.mimicBoost;
-              tBrowL -= 0.08 * vision.mimicBoost;
+              t.browR += 0.52 * vision.mimicBoost;
+              t.browL -= 0.06 * vision.mimicBoost;
             } else {
-              tBrowL += 0.68 * vision.mimicBoost;
-              tBrowR -= 0.08 * vision.mimicBoost;
+              t.browL += 0.52 * vision.mimicBoost;
+              t.browR -= 0.06 * vision.mimicBoost;
             }
           }
 
-          // Leaning in closer: Bust physically leans forward out of the frame with cheeky inspection!
+          // Leaning in closer: Bust leans forward with curious inspection
           if (vision.lean > 0.10) {
-            tZ += vision.lean * 0.72;
-            tDy -= vision.lean * 0.008;
-            tBrowL += vision.lean * 0.78;
-            tBrowR += vision.lean * 0.30;
-            tSmirk += vision.lean * 0.65;
+            t.z += vision.lean * 0.62;
+            t.dy -= vision.lean * 0.007;
+            t.browL += vision.lean * 0.56;
+            t.browR += vision.lean * 0.22;
+            t.eyeSquint += vision.lean * 0.28;
+            t.smirk += vision.lean * 0.44;
           }
 
-          // Playful double-nod back when viewer nods
+          // Warm nod back when viewer nods
           if (vision.nodPulse > 0.02) {
-            const nodWave = Math.sin(animTime * 13.0) * 0.028 * vision.nodPulse;
-            tDy += nodWave;
-            tZ += 0.22 * vision.nodPulse;
-            tSmile += 0.85 * vision.nodPulse;
-            tBrowL += 0.42 * vision.nodPulse;
-            tBrowR += 0.42 * vision.nodPulse;
+            const nodWave = Math.sin(animTime * 12.2) * 0.024 * vision.nodPulse;
+            t.dy += nodWave;
+            t.z += 0.18 * vision.nodPulse;
+            t.smile += 0.68 * vision.nodPulse;
+            t.eyeSquint += 0.36 * vision.nodPulse;
+            t.browL += 0.34 * vision.nodPulse;
+            t.browR += 0.34 * vision.nodPulse;
           }
 
-          // Cheeky head-shake mimic + lopsided brow & smirk when viewer shakes head
+          // Wry head-shake mimic + lopsided brow & side-mouth smirk when viewer shakes head
           if (vision.shakePulse > 0.02) {
-            tDx += Math.sin(animTime * 11.5) * 0.028 * vision.shakePulse;
-            tTilt += Math.sin(animTime * 11.5) * 0.085 * vision.shakePulse;
-            tBrowL += 0.92 * vision.shakePulse;
-            tBrowR -= 0.12 * vision.shakePulse;
-            tSmirk -= 0.82 * vision.shakePulse;
+            t.dx += Math.sin(animTime * 10.8) * 0.024 * vision.shakePulse;
+            t.yaw += Math.sin(animTime * 10.8) * 0.45 * vision.shakePulse;
+            t.tilt += Math.sin(animTime * 10.8) * 0.068 * vision.shakePulse;
+            t.browL += 0.68 * vision.shakePulse;
+            t.browR -= 0.14 * vision.shakePulse;
+            t.browFurrow += 0.32 * vision.shakePulse;
+            t.smirk -= 0.60 * vision.shakePulse;
+            t.mouthShift -= 0.30 * vision.shakePulse;
           }
 
-          // Happy playful greeting on wave: swaying head, broad smile, and a cheeky wink!
+          // Warm greeting on wave: gentle sway, genuine Duchenne smile, and a relaxed wink
           if (vision.wavePulse > 0.02) {
-            tZ += 0.24 * vision.wavePulse;
-            tBrowL += 0.82 * vision.wavePulse;
-            tBrowR += 0.40 * vision.wavePulse;
-            tSmile += 1.0 * vision.wavePulse;
-            tDy += Math.sin(animTime * 11.0) * 0.020 * vision.wavePulse;
-            tTilt += Math.sin(animTime * 7.2) * 0.075 * vision.wavePulse;
-            if (vision.wavePulse > 0.25 && vision.wavePulse < 0.78) {
-              tWinkR = Math.max(tWinkR, Math.sin(((vision.wavePulse - 0.25) / 0.53) * Math.PI));
+            t.z += 0.20 * vision.wavePulse;
+            t.browL += 0.58 * vision.wavePulse;
+            t.browR += 0.28 * vision.wavePulse;
+            t.smile += 0.78 * vision.wavePulse;
+            t.eyeSquint += 0.42 * vision.wavePulse;
+            t.dy += Math.sin(animTime * 10.2) * 0.016 * vision.wavePulse;
+            t.tilt += Math.sin(animTime * 6.8) * 0.060 * vision.wavePulse;
+            if (vision.wavePulse > 0.26 && vision.wavePulse < 0.76) {
+              t.winkR = Math.max(t.winkR, Math.sin(((vision.wavePulse - 0.26) / 0.50) * Math.PI));
             }
           }
 
-          // Playful startled double-take on sudden lunge / peek-a-boo
+          // Startled double-take on sudden lunge / peek-a-boo
           if (vision.startlePulse > 0.02) {
             const p = vision.startlePulse;
             if (p > 0.42) {
               const s = (p - 0.42) / 0.58;
-              tZ -= 0.62 * s;
-              tDy -= 0.020 * s;
-              tBrowL += 1.05 * s;
-              tBrowR += 1.05 * s;
+              t.z -= 0.54 * s;
+              t.dy -= 0.018 * s;
+              t.browL += 0.88 * s;
+              t.browR += 0.88 * s;
+              t.lidDroop -= 0.34 * s;
               if (headMode !== "talking") {
-                tJaw = Math.max(tJaw, 0.42 * s);
-                tWide = -0.25; // surprised little "o" mouth
+                t.jaw = Math.max(t.jaw, 0.34 * s);
+                t.wide = -0.22;
               }
             } else {
               const recover = p / 0.42;
-              tSmirk += 0.85 * recover;
-              tTilt += 0.055 * recover;
+              t.smirk += 0.62 * recover;
+              t.eyeSquint += 0.34 * recover;
+              t.tilt += 0.048 * recover;
             }
           }
 
-          // Staring-contest playful tells so you clearly feel Bust watching you
+          // Staring-contest playful tells (more varied and less forced)
           if (vision.teasePulse > 0.02 && headMode === "idle") {
             const p = vision.teasePulse;
-            const arc = Math.sin(p * Math.PI); // smooth 0 -> 1 -> 0 envelope
+            const arc = exprEnvelope(1 - p);
             if (vision.teaseType === "wink") {
-              tWinkR = Math.max(tWinkR, Math.min(1, arc * 1.25));
-              tZ += 0.16 * arc;
-              tSmirk += 0.90 * arc;
-              tBrowL += 0.55 * arc;
-              tTilt += 0.052 * arc;
-              tDy += 0.008 * arc;
+              applyExpressionLayer(t, "playful_wink", vision.teaseSide, arc * 0.92, 1 - p);
             } else if (vision.teaseType === "brow") {
-              if (vision.teaseSide > 0) {
-                tBrowL += 1.05 * arc;
-                tBrowR -= 0.16 * arc;
-              } else {
-                tBrowR += 1.05 * arc;
-                tBrowL -= 0.16 * arc;
-              }
-              tSmirk += vision.teaseSide * 0.78 * arc;
-              tZ += 0.34 * arc;
-              tTilt -= vision.teaseSide * 0.048 * arc;
+              applyExpressionLayer(t, "skeptical", vision.teaseSide, arc * 0.88, 1 - p);
             } else if (vision.teaseType === "glance") {
-              // Sly look away, then snap eyes straight back onto the viewer!
-              if (p > 0.46) {
-                const away = Math.sin(((p - 0.46) / 0.54) * Math.PI);
-                tGazeX += vision.teaseSide * 0.042 * away;
-                tGazeY -= 0.010 * away;
-                tTilt += vision.teaseSide * 0.032 * away;
-              } else {
-                const snap = Math.sin((p / 0.46) * Math.PI);
-                tZ += 0.18 * snap;
-                tSmirk += 0.85 * snap;
-                tBrowL += 0.48 * snap;
-                tBrowR += 0.48 * snap;
-              }
+              applyExpressionLayer(t, "glance_return", vision.teaseSide, arc * 0.95, 1 - p);
+            } else if (vision.teaseType === "amused") {
+              applyExpressionLayer(t, "amused", vision.teaseSide, arc * 0.92, 1 - p);
+            } else if (vision.teaseType === "curious") {
+              applyExpressionLayer(t, "curious", vision.teaseSide, arc * 0.92, 1 - p);
+            } else if (vision.teaseType === "ponder") {
+              applyExpressionLayer(t, "ponder", vision.teaseSide, arc * 0.88, 1 - p);
             } else if (vision.teaseType === "tilt") {
-              tTilt += vision.teaseSide * 0.115 * arc;
-              tDx += vision.teaseSide * 0.022 * arc;
-              tBrowL += 0.55 * arc;
-              tBrowR += 0.30 * arc;
-              tSmile += 0.55 * arc;
+              t.tilt += vision.teaseSide * 0.090 * arc;
+              t.yaw += vision.teaseSide * 0.24 * arc;
+              t.dx += vision.teaseSide * 0.018 * arc;
+              t.browL += 0.38 * arc;
+              t.browR += 0.18 * arc;
+              t.smile += 0.42 * arc;
+              t.eyeSquint += 0.28 * arc;
             }
           }
         }
 
-        // Clamp unified Z-depth and derive physical perspective scale & subtle vertical perspective shift
-        const clampedZ = Math.max(-1, Math.min(1, tZ));
+        // Clamp unified Z-depth and smoothly interpolate every anatomical channel at natural muscle speeds
+        const clampedZ = Math.max(-1, Math.min(1, t.z));
         const fast = Math.min(1, dt * 18);
-        const smooth = Math.min(1, dt * 7.2);
-        const zSmooth = Math.min(1, dt * 4.4);
-        rig.jawOpen += (tJaw - rig.jawOpen) * fast;
-        rig.mouthWide += (tWide - rig.mouthWide) * fast;
-        rig.smile += (Math.max(0, Math.min(1, tSmile)) - rig.smile) * smooth;
-        rig.smirk += (Math.max(-1, Math.min(1, tSmirk)) - rig.smirk) * smooth;
-        rig.browLeft += (Math.max(-0.3, Math.min(1.2, tBrowL)) - rig.browLeft) * smooth;
-        rig.browRight += (Math.max(-0.3, Math.min(1.2, tBrowR)) - rig.browRight) * smooth;
-        rig.winkRight += (Math.max(0, Math.min(1, tWinkR)) - rig.winkRight) * fast;
+        const eyeSmooth = Math.min(1, dt * 13.5);
+        const smooth = Math.min(1, dt * 6.4);
+        const yawSmooth = Math.min(1, dt * 4.8);
+        const zSmooth = Math.min(1, dt * 4.2);
+
+        rig.jawOpen += (t.jaw - rig.jawOpen) * fast;
+        rig.mouthWide += (t.wide - rig.mouthWide) * fast;
+        rig.smile += (Math.max(-0.45, Math.min(1, t.smile)) - rig.smile) * smooth;
+        rig.smirk += (Math.max(-1, Math.min(1, t.smirk)) - rig.smirk) * smooth;
+        rig.mouthShift += (Math.max(-1, Math.min(1, t.mouthShift)) - rig.mouthShift) * smooth;
+        rig.mouthPress += (Math.max(0, Math.min(1, t.mouthPress)) - rig.mouthPress) * smooth;
+        rig.browLeft += (Math.max(-0.35, Math.min(1.2, t.browL)) - rig.browLeft) * smooth;
+        rig.browRight += (Math.max(-0.35, Math.min(1.2, t.browR)) - rig.browRight) * smooth;
+        rig.browFurrow += (Math.max(0, Math.min(1, t.browFurrow)) - rig.browFurrow) * smooth;
+        rig.winkLeft += (Math.max(0, Math.min(1, t.winkL)) - rig.winkLeft) * fast;
+        rig.winkRight += (Math.max(0, Math.min(1, t.winkR)) - rig.winkRight) * fast;
+        rig.eyeSquint += (Math.max(0, Math.min(1, t.eyeSquint)) - rig.eyeSquint) * smooth;
+        rig.lidDroop += (Math.max(-0.35, Math.min(0.45, t.lidDroop)) - rig.lidDroop) * smooth;
         rig.headZ += (clampedZ - rig.headZ) * zSmooth;
         rig.headScale = 1.0 + rig.headZ * 0.175;
-        rig.headDx += (tDx - rig.headDx) * smooth;
-        rig.headDy += ((tDy + rig.headZ * 0.011) - rig.headDy) * smooth;
-        rig.headTilt += (tTilt - rig.headTilt) * smooth;
-        rig.gazeX += (tGazeX - rig.gazeX) * smooth;
-        rig.gazeY += (tGazeY - rig.gazeY) * smooth;
+        rig.headDx += (t.dx - rig.headDx) * smooth;
+        rig.headDy += ((t.dy + rig.headZ * 0.011) - rig.headDy) * smooth;
+        rig.headTilt += (t.tilt - rig.headTilt) * smooth;
+        rig.headYaw += (Math.max(-1, Math.min(1, t.yaw)) - rig.headYaw) * yawSmooth;
+        rig.gazeX += (t.gazeX - rig.gazeX) * eyeSmooth;
+        rig.gazeY += (t.gazeY - rig.gazeY) * eyeSmooth;
         rig.energy = Math.max(
-          headMode === "talking" ? rig.jawOpen : (headMode === "thinking" ? 0.4 : (headMode === "listening" ? micLevel * 0.35 : 0)),
+          headMode === "talking" ? rig.jawOpen : (headMode === "thinking" ? 0.35 : (headMode === "listening" ? micLevel * 0.35 : 0)),
+          expr.reactType ? 0.25 : 0,
           vision.active
-            ? Math.min(1, vision.wavePulse * 0.9 + vision.nodPulse * 0.55 + vision.shakePulse * 0.65 + vision.startlePulse * 0.8 + vision.teasePulse * 0.55 + vision.motion * 0.35)
+            ? Math.min(1, vision.wavePulse * 0.9 + vision.nodPulse * 0.55 + vision.shakePulse * 0.65 + vision.startlePulse * 0.8 + vision.teasePulse * 0.5 + vision.motion * 0.35)
             : 0
         );
 
@@ -2763,6 +3286,16 @@
         headMode = "idle";
         syncLiveBar();
 
+        // Natural conversational hand-off expression as Bust finishes speaking and waits for the viewer
+        if (finalText) {
+          if (/\?\s*$/.test(finalText)) {
+            triggerExpression("curious", 0.62, 2.6);
+          } else {
+            const settlePick = Math.random() < 0.55 ? "warm_smile" : "acknowledge";
+            triggerExpression(settlePick, 0.48, 2.2);
+          }
+        }
+
         if (liveMode) {
           if (finalText) showSubtitle(finalText, false, 6000);
           clearTimeout(rearmListenTimer);
@@ -2785,6 +3318,13 @@
 
         const item = speechQueue.shift();
         isSpeakingUtter = true;
+
+        // Express the emotional tone of each spoken sentence naturally across eyes, brows & mouth
+        const spokenCue = inferTextExpression(item.text, false);
+        if (spokenCue) {
+          const estSec = Math.max(1.8, Math.min(4.2, item.text.length * 0.055));
+          triggerExpression(spokenCue.type, spokenCue.intensity, estSec);
+        }
 
         try {
           const audioBuffer = item.audioPromise ? await item.audioPromise : null;
@@ -2913,7 +3453,7 @@
       }
 
       function triggerPlayfulTease(forcedType) {
-        const options = ["wink", "brow", "glance", "tilt"];
+        const options = ["amused", "curious", "ponder", "glance", "tilt", "brow", "wink"];
         let pick = forcedType;
         if (!pick) {
           const pool = options.filter((t) => t !== lastTeasePicked);
@@ -2925,8 +3465,8 @@
         vision.teaseSide = Math.random() < 0.5 ? -1 : 1;
 
         const now = Date.now();
-        vision.nextTeaseAt = now + 4600 + Math.random() * 3400;
-        vision.gestureUntil = now + 2200;
+        vision.nextTeaseAt = now + 5800 + Math.random() * 4400;
+        vision.gestureUntil = now + 2400;
 
         const sideIdx = vision.teaseSide < 0 ? 0 : 1;
         if (pick === "wink") {
@@ -2938,6 +3478,12 @@
         } else if (pick === "glance") {
           setWatchCue("Caught you", "caught you staring", 2200);
           if (Math.random() < 0.35) summonHand(sideIdx, "chin", 2600);
+        } else if (pick === "amused") {
+          setWatchCue("Amused", "quietly amused", 2300);
+        } else if (pick === "curious") {
+          setWatchCue("Curious", "curious look", 2300);
+        } else if (pick === "ponder") {
+          setWatchCue("Mulling", "thinking it over", 2400);
         } else {
           setWatchCue("Studying you", "studying you", 2200);
           if (Math.random() < 0.45) summonHand(sideIdx, "open", 2800);
@@ -3501,6 +4047,13 @@
         syncLiveBar();
         showSubtitle(options.statusLabel || "Thinking…", true, 0);
 
+        if (!options.spontaneous) {
+          const userCue = inferTextExpression(userText, true);
+          if (userCue) {
+            triggerExpression(userCue.type, userCue.intensity, userCue.duration);
+          }
+        }
+
         const frameB64 = vision.active ? captureCameraFrameBase64() : null;
         const historyBase = conversation.slice(-10);
 
@@ -3991,6 +4544,13 @@
       });
 
       talkInput.addEventListener("focus", () => {
+        if (headMode === "idle") {
+          headMode = "listening";
+          triggerExpression("acknowledge", 0.50, 1.5);
+        }
+      });
+      talkInput.addEventListener("input", () => {
+        expr.lastTypingAt = Date.now();
         if (headMode === "idle") headMode = "listening";
       });
       talkInput.addEventListener("blur", () => {
@@ -4014,6 +4574,7 @@
       function updatePointerFromEvent(e) {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
+        const wasActive = pointer.active;
         const lx = e.clientX - rect.left;
         const ly = e.clientY - rect.top;
         pointer.x = lx / cellW;
@@ -4027,6 +4588,14 @@
         const dist = Math.hypot(nx * 0.9, (ny + 0.04) * 1.15);
         pointer.prox = Math.max(0, Math.min(1, 1 - dist / 0.95));
         pointer.active = true;
+
+        if (!wasActive && headMode === "idle" && !expr.reactType) {
+          const now = Date.now();
+          if (now - expr.lastPointerEnterAt > 9000) {
+            expr.lastPointerEnterAt = now;
+            triggerExpression("acknowledge", 0.42, 1.5, nx < 0 ? -1 : 1);
+          }
+        }
 
         // Playful easter egg: wiggling your cursor beside the head summons a hand (behind ENABLE_HANDS)
         if (ENABLE_HANDS) {
@@ -4064,6 +4633,7 @@
         updatePointerFromEvent(e);
       });
 
+      let lastTapReaction = "";
       canvas.addEventListener("pointerup", (e) => {
         if (swipeStart) {
           const dx = e.clientX - swipeStart.x;
@@ -4076,6 +4646,14 @@
               interruptBust();
             } else if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
               commitLiveTranscript();
+            } else if (headMode === "idle") {
+              const tapPool = ["curious", "amused", "warm_smile", "skeptical", "playful_wink", "intrigued"]
+                .filter((k) => k !== lastTapReaction);
+              const pick = tapPool[Math.floor(Math.random() * tapPool.length)];
+              lastTapReaction = pick;
+              const side = pointer.nx < 0 ? -1 : 1;
+              triggerExpression(pick, 0.72, 2.2, side);
+              if (pick !== "playful_wink" && Math.random() < 0.45) triggerBlink("normal");
             }
           }
         }
