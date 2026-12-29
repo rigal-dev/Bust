@@ -26,8 +26,8 @@ const SYSTEM_INSTRUCTION =
   "or overly excited exclamation marks because your words are spoken aloud.";
 
 const FALLBACK_MODELS = [
-  "gemini-2.5-flash",
   "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
   "gemini-3.8-flash",
   "gemini-helium"
 ];
@@ -61,8 +61,18 @@ const VOICE_PROFILES = {
 const MAX_MESSAGE_CHARS = 500;
 const MAX_TTS_CHARS = 360;
 const MAX_HISTORY_TURNS = 10;
-const MAX_IMAGE_B64_CHARS = 95000; // ~70KB JPEG ceiling
-const MIN_COOLDOWN_MS = 1800;      // fast enough for fluid back-and-forth voice chat
+const MAX_IMAGE_B64_CHARS = 95000;  // ~70KB JPEG ceiling
+const MAX_AUDIO_B64_CHARS = 650000; // ~480KB compressed audio ceiling (~18s spoken turn)
+const ALLOWED_AUDIO_MIMES = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/wav",
+  "audio/mpeg",
+  "audio/aac",
+  "audio/flac"
+]);
+const MIN_COOLDOWN_MS = 1800;       // fast enough for fluid back-and-forth voice chat
 
 // In-memory fallback counters when BUST_KV is not bound
 const mem = {
@@ -205,7 +215,8 @@ async function checkAndIncrementLimits(env, ip) {
 
 function sanitizeContents(body) {
   const message = typeof body.message === "string" ? body.message.trim().slice(0, MAX_MESSAGE_CHARS) : "";
-  if (!message) return null;
+  const rawAudio = typeof body.audioBase64 === "string" ? body.audioBase64.trim() : "";
+  if (!message && !rawAudio) return null;
 
   const contents = [];
   if (Array.isArray(body.history)) {
@@ -230,7 +241,27 @@ function sanitizeContents(body) {
       });
     }
   }
-  userParts.push({ text: message });
+
+  if (rawAudio) {
+    if (rawAudio.length > MAX_AUDIO_B64_CHARS) {
+      return { error: "Voice clip too long — try a shorter sentence." };
+    }
+    if (!/^[A-Za-z0-9+/=]+$/.test(rawAudio)) {
+      return { error: "Invalid audio encoding." };
+    }
+    const baseMime = (typeof body.audioMimeType === "string" ? body.audioMimeType : "audio/webm")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    const audioMime = ALLOWED_AUDIO_MIMES.has(baseMime) ? baseMime : "audio/webm";
+    userParts.push({
+      inline_data: { mime_type: audioMime, data: rawAudio }
+    });
+  }
+
+  userParts.push({
+    text: message || "The viewer just spoke to you in the attached audio clip. Listen carefully to what they actually said and reply directly to them in conversation. If the clip is only silence or background noise, briefly ask them to repeat themselves in Holly's dry deadpan."
+  });
   contents.push({ role: "user", parts: userParts });
 
   return { contents };
