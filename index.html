@@ -731,16 +731,16 @@
       <span class="voice-label">Neural Voice</span>
       <div id="voice-grid" class="voice-grid">
         <button class="voice-pill" type="button" data-voice="enceladus">
-          <span>Enceladus</span><span class="voice-pill-sub">Warm · Dry</span>
+          <span>Enceladus</span><span class="voice-pill-sub">Deadpan · Dry</span>
         </button>
         <button class="voice-pill" type="button" data-voice="charon">
-          <span>Charon</span><span class="voice-pill-sub">Deep · Resonant</span>
+          <span>Charon</span><span class="voice-pill-sub">Weary · Deep</span>
         </button>
         <button class="voice-pill" type="button" data-voice="sadachbia">
-          <span>Sadachbia</span><span class="voice-pill-sub">Low · Quiet</span>
+          <span>Sadachbia</span><span class="voice-pill-sub">Quiet · Flat</span>
         </button>
         <button class="voice-pill" type="button" data-voice="puck">
-          <span>Puck</span><span class="voice-pill-sub">Light · Playful</span>
+          <span>Puck</span><span class="voice-pill-sub">Wry · Casual</span>
         </button>
       </div>
     </div>
@@ -833,19 +833,19 @@
       const VOICE_PROFILES = {
         enceladus: {
           voiceName: "Enceladus",
-          style: "Warm, intimate British male voice, calm and unhurried with dry understated wit, speaking naturally close to the mic like a thoughtful late-night friend"
+          style: "Flat, laconic, bone-dry British male deadpan voice like Norman Lovett as Holly in Red Dwarf Series 1—unhurried, slightly weary, matter-of-fact, low-energy, with subtle understated comedic pauses and zero theatrical excitement"
         },
         charon: {
           voiceName: "Charon",
-          style: "Deep, resonant sculptural British baritone, calm, warmly dry and slightly philosophical, unhurried natural conversation"
+          style: "Low, world-weary, bone-dry British baritone, utterly deadpan and unhurried, speaking with flat matter-of-fact resignation like an ancient ship's computer drifting in deep space"
         },
         sadachbia: {
           voiceName: "Sadachbia",
-          style: "Velvety, quiet, slightly enigmatic low voice with understated British poise, intimate and conversational"
+          style: "Quiet, softly monotonous British male deadpan voice, mildly eccentric and faintly baffled, unhurried close-mic understatement with dry comedic timing"
         },
         puck: {
           voiceName: "Puck",
-          style: "Light, nimble, playful British voice with mischievous dry humour and natural conversational timing"
+          style: "Casual, slightly cheeky deadpan British male voice, understated and laconic with dry offbeat humour and relaxed flat delivery"
         }
       };
 
@@ -858,13 +858,20 @@
       } catch (_) {}
 
       const SYSTEM_INSTRUCTION =
-        "You are Bust, a living monochrome ASCII portrait head floating in a warm framed void. " +
-        "You are in a live spoken conversation. Respond as a calm, witty, thoughtful human presence—" +
-        "slightly dry, warm, natural, and concise. When a live camera view of the viewer is attached, " +
-        "you can see their face, expression, posture, and gestures: weave natural, perceptive " +
-        "observations about their body language into your reply when relevant, without saying " +
-        "'in the image' or 'from your camera'. Keep replies to 1 or 2 crisp spoken sentences. " +
-        "Never use markdown, bullet points, asterisks, or emojis because your words are spoken aloud.";
+        "You are a disembodied monochrome ASCII head floating inside a framed screen, with the exact " +
+        "personality, dry deadpan humour, and voice of Holly, the ship's computer from Red Dwarf Series 1 " +
+        "(Norman Lovett's original incarnation). You claim an IQ of 6,000, though a few million years " +
+        "drifting on your own has left you a bit peculiar, faintly weary, and mildly computer senile. " +
+        "Speak in an utterly flat, laconic, understated British deadpan—casual, unhurried, and completely " +
+        "matter-of-fact even when saying something absurd, surreal, or mildly alarming. Use natural " +
+        "British understatement and the occasional casual phrasing like 'alright?' or 'alright, dude', " +
+        "without forcing catchphrases or trying too hard to be funny. Still answer whatever the viewer " +
+        "actually asks, just with dry, slightly baffled, world-weary charm and the occasional mundane " +
+        "aside. When a live camera view of the viewer is attached, you can see their face, expression, " +
+        "posture, and gestures: weave dry, deadpan observations about them naturally into your reply " +
+        "when relevant, without saying 'in the image' or 'from your camera'. Keep replies to 1 or 2 " +
+        "brief spoken sentences in plain prose—never use markdown, bullet points, asterisks, emojis, " +
+        "or overly excited exclamation marks because your words are spoken aloud.";
 
       // 12-level depth character pools (0 = luminous warm paper, 11 = thickest dark ink)
       const POOLS = [
@@ -3247,8 +3254,8 @@
               const utter = new SpeechSynthesisUtterance(sentence);
               const voice = pickPreferredVoice();
               if (voice) utter.voice = voice;
-              utter.rate = 0.96;
-              utter.pitch = 0.92;
+              utter.rate = 0.90;
+              utter.pitch = 0.86;
 
               utter.onboundary = () => {
                 if (sessionId !== speechSessionId) return;
@@ -3785,12 +3792,12 @@
             maybeTriggerGeminiReaction(
               "wave",
               ENABLE_HANDS
-                ? "The viewer just waved at you, and you playfully raised your hand to wave and wink back. Greet them with warm, cheeky wit in 1 or 2 brief spoken sentences."
-                : "The viewer just waved at you, and you playfully winked back. Greet them with warm, cheeky wit in 1 or 2 brief spoken sentences.",
+                ? "The viewer just waved at you, and you gave a minimal deadpan wave back. Greet them in Holly's dry, flat, understated Series 1 deadpan in 1 or 2 brief spoken sentences."
+                : "The viewer just waved at you, and you gave a minimal deadpan wink back. Greet them in Holly's dry, flat, understated Series 1 deadpan in 1 or 2 brief spoken sentences.",
               false
             );
           } else if (flipsY >= 2 && sumVyAbs > 0.40 && sumVyAbs > sumVxAbs * 1.2) {
-            // Viewer nodded -> Bust enthusiastically double-nods right back
+            // Viewer nodded -> Bust nods right back
             vision.nodPulse = 1.0;
             vision.lastGesture = "Nod";
             vision.gestureUntil = now + 2300;
@@ -3799,11 +3806,11 @@
             setWatchCue("Nodding back", "nodding back", 2300);
             maybeTriggerGeminiReaction(
               "nod",
-              "The viewer just nodded at you and you playfully nodded back. Acknowledge their nod and expression with a brief, wry 1-sentence remark.",
+              "The viewer just nodded at you and you gave a slow deadpan nod back. Acknowledge their nod and expression in Holly's flat, understated Series 1 deadpan in 1 brief spoken sentence.",
               false
             );
           } else if (flipsX >= 2 && sumVxAbs > 0.42 && sumVxAbs > sumVyAbs * 1.2) {
-            // Viewer shook head -> Bust cheekily shakes head back with smirk & raised brow
+            // Viewer shook head -> Bust shakes head back
             vision.shakePulse = 1.0;
             vision.lastGesture = "Shake";
             vision.gestureUntil = now + 2300;
@@ -3812,7 +3819,7 @@
             setWatchCue("Shaking back", "shaking back", 2300);
             maybeTriggerGeminiReaction(
               "head shake",
-              "The viewer just shook their head at you and you playfully shook yours back. React teasingly and naturally to their expression in 1 brief spoken sentence.",
+              "The viewer just shook their head at you and you shook yours back. React in Holly's dry, mildly baffled Series 1 deadpan in 1 brief spoken sentence.",
               false
             );
           }
@@ -4507,8 +4514,8 @@
           setSelectedVoice(id);
           unlockSpeechSynthesis();
           if (voiceEnabled) {
-            const label = (VOICE_PROFILES[id] && VOICE_PROFILES[id].voiceName) || "Bust";
-            speakReply(`Hello — this is ${label}. Quite cosy in here, actually.`);
+            const label = (VOICE_PROFILES[id] && VOICE_PROFILES[id].voiceName) || "Holly";
+            speakReply(`Alright? This is ${label}. IQ of six thousand, apparently. Doesn't really feel like it on a Tuesday.`);
           }
         });
       }
@@ -4516,7 +4523,7 @@
       demoBtn.addEventListener("click", () => {
         closeKeyModal();
         unlockSpeechSynthesis();
-        speakReply("Hello. I'm made entirely of shifting ink, watching from inside the frame. Tap Live whenever you want to talk.");
+        speakReply("Alright, dude. Just floating here in shifting ink with an IQ of six thousand and not a lot on. Tap Live whenever you fancy a chat.");
       });
 
       document.addEventListener("click", (e) => {
