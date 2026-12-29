@@ -359,13 +359,15 @@
       display: none;
     }
 
-    /* Minimal API key popover */
+    /* Minimal Setup & Settings popover */
     .key-modal {
       position: fixed;
       right: max(var(--frame), env(safe-area-inset-right));
       bottom: max(calc(var(--frame) + 8px), calc(env(safe-area-inset-bottom) + 8px));
-      width: min(320px, calc(100vw - 32px));
-      padding: 16px 16px 14px;
+      width: min(340px, calc(100vw - 32px));
+      max-height: calc(100dvh - 88px);
+      overflow-y: auto;
+      padding: 15px 16px 14px;
       background: var(--paper);
       border: 1px solid var(--rule-strong);
       box-shadow: 0 10px 30px rgba(21, 18, 15, 0.12);
@@ -384,13 +386,120 @@
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      margin-bottom: 8px;
+      margin-bottom: 10px;
     }
 
     .key-title {
       font-family: var(--serif);
       font-size: 14px;
       color: var(--ink);
+    }
+
+    .setup-section {
+      margin-bottom: 12px;
+      padding-bottom: 11px;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .setup-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 0;
+    }
+
+    .setup-row + .setup-row {
+      border-top: 1px solid rgba(21, 18, 15, 0.08);
+    }
+
+    .setup-row-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .setup-row-title {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.04em;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .setup-row-status {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      line-height: 1.35;
+      color: var(--ink-muted);
+      letter-spacing: 0.01em;
+    }
+
+    .setup-row-status.is-live {
+      color: var(--accent);
+    }
+
+    .setup-row-status.is-err {
+      color: var(--accent);
+    }
+
+    .setup-toggle {
+      appearance: none;
+      border: 1px solid var(--rule-strong);
+      background: rgba(255, 255, 255, 0.28);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 5px 9px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .setup-toggle:hover,
+    .setup-toggle:focus-visible {
+      border-color: var(--accent);
+      color: var(--accent);
+      outline: none;
+    }
+
+    .setup-toggle.is-on {
+      border-color: var(--accent);
+      background: rgba(185, 68, 38, 0.10);
+      color: var(--accent);
+    }
+
+    .setup-toggle:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .setup-help {
+      margin: 7px 0 0;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      line-height: 1.48;
+      color: var(--ink-muted);
+      letter-spacing: 0.01em;
+    }
+
+    .setup-help.is-warn {
+      color: var(--accent);
+    }
+
+    .key-status {
+      margin: 0 0 8px;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-2);
     }
 
     .key-note {
@@ -423,6 +532,8 @@
       padding: 7px 9px;
       outline: none;
       margin-bottom: 10px;
+      user-select: text;
+      -webkit-user-select: text;
     }
 
     .key-field:focus {
@@ -661,8 +772,8 @@
 </head>
 <body>
   <header class="top-frame">
-    <button id="live-btn" class="hud-btn live-btn" type="button" title="Start hands-free live voice conversation" aria-label="Live voice conversation" hidden>
-      <span id="live-dot" class="dot is-ok"></span><span id="live-btn-label">Live</span>
+    <button id="live-btn" class="hud-btn live-btn" type="button" title="Enable microphone for live voice conversation" aria-label="Enable microphone voice input" hidden>
+      <span id="live-dot" class="dot is-ok"></span><span id="live-btn-label">Mic</span>
     </button>
     <div id="live-bar" class="live-bar" aria-live="polite">
       <span id="live-bar-dot" class="dot"></span>
@@ -682,7 +793,7 @@
     <canvas id="bust-canvas"></canvas>
   </main>
 
-  <div id="cam-pip" class="cam-pip" title="Click for Bust to react to your current expression or posture">
+  <div id="cam-pip" class="cam-pip" title="Click for Holly to react to your current expression or posture">
     <div class="cam-frame">
       <video id="cam-video" class="cam-video" autoplay playsinline muted></video>
     </div>
@@ -710,23 +821,52 @@
     </div>
 
     <div class="hud-group hud-right">
-      <button id="cam-btn" class="hud-btn" type="button" title="Let Bust see your video feed and react to your body language">
+      <button id="cam-btn" class="hud-btn" type="button" title="Enable camera video so Holly can see your expressions">
         <span id="cam-dot" class="dot is-ok"></span>Cam
       </button>
       <span class="sep">·</span>
-      <button id="voice-btn" class="hud-btn" type="button" title="Toggle spoken audio">Audio</button>
+      <button id="voice-btn" class="hud-btn" type="button" title="Mute or unmute spoken voice output">Sound</button>
       <span class="sep">·</span>
-      <button id="key-btn" class="hud-btn" type="button" title="Gemini API key">
-        <span id="key-dot" class="dot"></span>Key
+      <button id="key-btn" class="hud-btn" type="button" title="Audio, video, voice and Gemini key setup">
+        <span id="key-dot" class="dot"></span>Setup
       </button>
     </div>
   </footer>
 
-  <aside id="key-modal" class="key-modal" role="dialog" aria-label="Voice and Gemini API settings">
+  <aside id="key-modal" class="key-modal" role="dialog" aria-label="Audio, video, voice and Gemini settings">
     <div class="key-head">
-      <span class="key-title">Voice &amp; Gemini Key</span>
+      <span class="key-title">Audio &amp; Video Setup</span>
       <button id="key-close" class="hud-btn" type="button" aria-label="Close">×</button>
     </div>
+
+    <div class="setup-section">
+      <span class="voice-label">Inputs &amp; Audio</span>
+      <div class="setup-row">
+        <div class="setup-row-info">
+          <span class="setup-row-title"><span id="setup-mic-dot" class="dot is-ok"></span>Microphone (Voice Input)</span>
+          <span id="setup-mic-status" class="setup-row-status">Off — tap Enable to talk</span>
+        </div>
+        <button id="setup-mic-btn" class="setup-toggle" type="button">Enable</button>
+      </div>
+      <div class="setup-row">
+        <div class="setup-row-info">
+          <span class="setup-row-title"><span id="setup-cam-dot" class="dot is-ok"></span>Camera (Video Input)</span>
+          <span id="setup-cam-status" class="setup-row-status">Off — lets Holly see you</span>
+        </div>
+        <button id="setup-cam-btn" class="setup-toggle" type="button">Enable</button>
+      </div>
+      <div class="setup-row">
+        <div class="setup-row-info">
+          <span class="setup-row-title"><span id="setup-sound-dot" class="dot is-ok"></span>Speaker (Voice Output)</span>
+          <span id="setup-sound-status" class="setup-row-status">On — spoken replies enabled</span>
+        </div>
+        <button id="setup-sound-btn" class="setup-toggle is-on" type="button">Mute</button>
+      </div>
+      <p id="setup-help" class="setup-help">
+        Tap Enable to grant browser microphone or camera access. Pause after speaking to send automatically.
+      </p>
+    </div>
+
     <div class="voice-section">
       <span class="voice-label">Neural Voice</span>
       <div id="voice-grid" class="voice-grid">
@@ -744,8 +884,11 @@
         </button>
       </div>
     </div>
+
+    <span class="voice-label">AI Connection</span>
+    <p id="key-status" class="key-status">Shared mode · Ready</p>
     <p class="key-note">
-      Optional personal key (stored only in your browser's localStorage).
+      Optional personal Gemini key (saved only in your browser).
       Get one from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio ↗</a>.
     </p>
     <input id="key-input" class="key-field" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
@@ -799,6 +942,17 @@
       const keyBtn = document.getElementById("key-btn");
       const keyDot = document.getElementById("key-dot");
       const keyModal = document.getElementById("key-modal");
+      const setupMicDot = document.getElementById("setup-mic-dot");
+      const setupMicStatus = document.getElementById("setup-mic-status");
+      const setupMicBtn = document.getElementById("setup-mic-btn");
+      const setupCamDot = document.getElementById("setup-cam-dot");
+      const setupCamStatus = document.getElementById("setup-cam-status");
+      const setupCamBtn = document.getElementById("setup-cam-btn");
+      const setupSoundDot = document.getElementById("setup-sound-dot");
+      const setupSoundStatus = document.getElementById("setup-sound-status");
+      const setupSoundBtn = document.getElementById("setup-sound-btn");
+      const setupHelp = document.getElementById("setup-help");
+      const keyStatusEl = document.getElementById("key-status");
       const voicePills = Array.from(document.querySelectorAll(".voice-pill"));
       const keyInput = document.getElementById("key-input");
       const keySave = document.getElementById("key-save");
@@ -1303,20 +1457,193 @@
         syncKeyIndicator();
       }
 
+      const hasSpeechApi = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+      const hasCamApi = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+      const isIosNonSafari = /iP(hone|ad|od)/i.test(navigator.userAgent || "") && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(navigator.userAgent || "");
+
+      let micStarting = false;
+      let micNeedsTap = false;
+      let micErrorText = "";
+      let micFailCount = 0;
+      let micStartGuardTimer = null;
+      let camStarting = false;
+      let camErrorText = "";
+      let permMic = "unknown";
+      let permCam = "unknown";
+
+      function getUnsupportedMicMessage() {
+        if (!window.isSecureContext) return "Voice input requires HTTPS.";
+        if (isIosNonSafari) return "Voice input on iPhone requires Safari — open this page in Safari to talk.";
+        return "Voice input isn't supported in this browser — open in Chrome, Safari, or Edge.";
+      }
+
+      function syncSetupPanel() {
+        // 1. Microphone (Voice Input)
+        let micText = "Off — tap Enable to talk";
+        let micClass = "setup-row-status";
+        let micDotCls = "dot is-ok";
+        let micBtnText = "Enable";
+        let micBtnOn = false;
+        let micBtnDisabled = false;
+
+        if (!window.isSecureContext) {
+          micText = "Requires HTTPS to use microphone";
+          micClass = "setup-row-status is-err";
+          micBtnDisabled = true;
+        } else if (!hasSpeechApi) {
+          micText = isIosNonSafari ? "Open in Safari on iPhone to talk" : "Use Chrome, Safari, or Edge to talk";
+          micClass = "setup-row-status is-err";
+          micBtnDisabled = true;
+        } else if (liveMode) {
+          micBtnText = "Stop";
+          micBtnOn = true;
+          if (micNeedsTap) {
+            micText = "Paused — tap Mic or head to speak";
+            micClass = "setup-row-status is-live";
+            micDotCls = "dot is-live";
+          } else if (micStarting && !isListening) {
+            micText = "Starting microphone…";
+            micClass = "setup-row-status is-live";
+            micDotCls = "dot is-live";
+          } else if (headMode === "talking") {
+            micText = "On — paused while Holly speaks";
+            micClass = "setup-row-status is-live";
+            micDotCls = "dot is-live";
+          } else if (headMode === "thinking") {
+            micText = "On — waiting for reply";
+            micClass = "setup-row-status is-live";
+            micDotCls = "dot is-live";
+          } else {
+            micText = "Listening — speak naturally";
+            micClass = "setup-row-status is-live";
+            micDotCls = "dot is-live";
+          }
+        } else if (micErrorText) {
+          micText = micErrorText;
+          micClass = "setup-row-status is-err";
+          micDotCls = "dot";
+        } else if (permMic === "denied") {
+          micText = "Blocked in browser — allow Mic in site settings";
+          micClass = "setup-row-status is-err";
+          micDotCls = "dot";
+        }
+
+        setupMicDot.className = micDotCls;
+        setupMicStatus.textContent = micText;
+        setupMicStatus.className = micClass;
+        setupMicBtn.textContent = micBtnText;
+        setupMicBtn.classList.toggle("is-on", micBtnOn);
+        setupMicBtn.disabled = micBtnDisabled;
+
+        // 2. Camera (Video Input)
+        let camText = "Off — lets Holly see your expressions";
+        let camClass = "setup-row-status";
+        let camDotCls = "dot is-ok";
+        let camBtnText = "Enable";
+        let camBtnOn = false;
+        let camBtnDisabled = false;
+
+        if (!window.isSecureContext) {
+          camText = "Requires HTTPS to use camera";
+          camClass = "setup-row-status is-err";
+          camBtnDisabled = true;
+        } else if (!hasCamApi) {
+          camText = "Camera unavailable in this browser";
+          camClass = "setup-row-status is-err";
+          camBtnDisabled = true;
+        } else if (camStarting) {
+          camText = "Requesting camera permission…";
+          camClass = "setup-row-status is-live";
+          camDotCls = "dot is-live";
+          camBtnText = "Starting…";
+          camBtnOn = true;
+        } else if (vision.active) {
+          camText = "Active — watching your expressions";
+          camClass = "setup-row-status is-live";
+          camDotCls = "dot is-live";
+          camBtnText = "Stop";
+          camBtnOn = true;
+        } else if (camErrorText) {
+          camText = camErrorText;
+          camClass = "setup-row-status is-err";
+          camDotCls = "dot";
+        } else if (permCam === "denied") {
+          camText = "Blocked in browser — allow Camera in site settings";
+          camClass = "setup-row-status is-err";
+          camDotCls = "dot";
+        }
+
+        setupCamDot.className = camDotCls;
+        setupCamStatus.textContent = camText;
+        setupCamStatus.className = camClass;
+        setupCamBtn.textContent = camBtnText;
+        setupCamBtn.classList.toggle("is-on", camBtnOn);
+        setupCamBtn.disabled = camBtnDisabled;
+
+        // 3. Speaker (Voice Output)
+        setupSoundDot.className = voiceEnabled ? "dot is-live" : "dot is-ok";
+        setupSoundStatus.textContent = voiceEnabled ? "On — spoken replies enabled" : "Muted — text captions only";
+        setupSoundStatus.className = voiceEnabled ? "setup-row-status is-live" : "setup-row-status";
+        setupSoundBtn.textContent = voiceEnabled ? "Mute" : "Unmute";
+        setupSoundBtn.classList.toggle("is-on", voiceEnabled);
+
+        // Contextual guidance note
+        const isBlocked = permMic === "denied" || permCam === "denied" || /blocked|denied/i.test(micErrorText) || /blocked|denied/i.test(camErrorText);
+        if (isBlocked) {
+          setupHelp.textContent = "Permission blocked: tap the lock / site-settings icon in your browser address bar, set Microphone & Camera to Allow, then reload or tap Enable.";
+          setupHelp.classList.add("is-warn");
+        } else if (!hasSpeechApi) {
+          setupHelp.textContent = getUnsupportedMicMessage();
+          setupHelp.classList.add("is-warn");
+        } else {
+          setupHelp.textContent = "Tap Enable to grant browser microphone or camera access. Pause briefly after speaking to send automatically.";
+          setupHelp.classList.remove("is-warn");
+        }
+      }
+
+      async function probeMediaPermissions() {
+        if (!navigator.permissions || !navigator.permissions.query) return;
+        for (const name of ["microphone", "camera"]) {
+          try {
+            const st = await navigator.permissions.query({ name });
+            const apply = () => {
+              if (name === "microphone") {
+                permMic = st.state;
+                if (st.state === "granted") micErrorText = "";
+              } else {
+                permCam = st.state;
+                if (st.state === "granted") camErrorText = "";
+              }
+              syncSetupPanel();
+            };
+            apply();
+            st.onchange = apply;
+          } catch (_) {}
+        }
+      }
+
       function syncKeyIndicator() {
         const hasKey = Boolean(getApiKey());
         const hasProxy = Boolean(getProxyUrl());
         keyDot.classList.toggle("is-ok", hasKey || hasProxy);
         keyBtn.title = hasKey
-          ? "Voice & personal Gemini key (click to edit)"
+          ? "Audio, video & voice setup — personal Gemini key active"
           : hasProxy
-            ? "Voice & Gemini settings — shared mode active"
-            : "Voice & Gemini API key";
+            ? "Audio, video & voice setup — shared mode ready"
+            : "Audio, video & Gemini API setup";
+        if (keyStatusEl) {
+          keyStatusEl.textContent = hasKey
+            ? "Personal Gemini key · Active"
+            : hasProxy
+              ? "Shared mode · Ready (no key required)"
+              : "Setup required · Add a Gemini key below";
+        }
       }
 
       function syncVoiceIndicator() {
-        voiceBtn.textContent = voiceEnabled ? "Audio" : "Muted";
+        voiceBtn.textContent = voiceEnabled ? "Sound" : "Muted";
         voiceBtn.classList.toggle("is-active", voiceEnabled);
+        syncSetupPanel();
       }
 
       const mobileMedia = window.matchMedia("(max-width: 640px)");
@@ -1348,24 +1675,30 @@
         const hasPlayfulCue = isPlayfulWatching && Date.now() < vision.cueUntil && Boolean(vision.cueLabel);
 
         liveBar.classList.toggle("is-visible", showBar);
-        liveBar.classList.toggle("is-listening", (headMode === "listening" && liveMode) || hasPlayfulCue);
+        liveBar.classList.toggle("is-listening", (headMode === "listening" && liveMode && !micNeedsTap) || hasPlayfulCue);
         liveBar.classList.toggle("is-talking", headMode === "talking");
 
-        if (headMode === "listening" && liveMode) {
+        if (liveMode && micNeedsTap) {
+          liveBarDot.className = "dot is-ok";
+          liveStateEl.textContent = "Tap to speak";
+          liveHintEl.textContent = "· tap Mic or head";
+        } else if (headMode === "listening" && liveMode) {
           liveBarDot.className = "dot is-live";
-          liveStateEl.textContent = "Listening";
-          liveHintEl.textContent = pendingTranscript ? "· pause to send · tap text" : "· speak naturally";
+          liveStateEl.textContent = (micStarting && !isListening) ? "Starting mic…" : "Listening";
+          liveHintEl.textContent = pendingTranscript
+            ? "· pause to send · tap text"
+            : ((micStarting && !isListening) ? "· allow microphone" : "· speak naturally");
         } else if (headMode === "thinking") {
           liveBarDot.className = "dot is-ok";
           liveStateEl.textContent = "Thinking";
-          liveHintEl.textContent = liveMode ? "· live" : "";
+          liveHintEl.textContent = liveMode ? "· mic on" : "";
         } else if (headMode === "talking") {
           liveBarDot.className = "dot";
           liveStateEl.textContent = "Speaking";
           liveHintEl.textContent = "· tap head to interrupt";
         } else if (liveMode) {
           liveBarDot.className = "dot is-live";
-          liveStateEl.textContent = "Live";
+          liveStateEl.textContent = "Mic ready";
           liveHintEl.textContent = "· standing by";
         } else if (vision.active) {
           liveBarDot.className = hasPlayfulCue ? "dot is-live" : "dot";
@@ -1375,12 +1708,13 @@
 
         liveBtn.classList.toggle("is-live-on", liveMode);
         liveDot.className = liveMode ? "dot is-live" : "dot is-ok";
-        liveBtnLabel.textContent = liveMode ? "End" : "Live";
+        liveBtnLabel.textContent = liveMode ? (micNeedsTap ? "Speak" : "Stop") : "Mic";
         liveBtn.title = liveMode
-          ? "End hands-free live voice conversation"
-          : "Start hands-free live voice conversation";
+          ? (micNeedsTap ? "Tap to resume microphone listening" : "Stop microphone voice input")
+          : "Enable microphone for live voice conversation";
 
         syncBottomDock();
+        syncSetupPanel();
       }
 
       function sampleMicLevel() {
@@ -1424,9 +1758,9 @@
         const weights = [0.58, 0.88, 1.0, 0.85, 0.54];
         for (let i = 0; i < vuBars.length; i++) {
           let h = 0.16;
-          if (headMode === "listening" && liveMode) {
-            const voiceDrive = Math.max(micLevel, speechActivityPulse * 0.65);
-            const ripple = 0.12 + 0.12 * Math.sin(animTime * 4.5 + i * 0.9);
+          if (headMode === "listening" && liveMode && !micNeedsTap) {
+            const voiceDrive = Math.max(micLevel, speechActivityPulse * 0.72);
+            const ripple = (isListening ? 0.15 : 0.08) + 0.12 * Math.sin(animTime * 4.5 + i * 0.9);
             const dynamic = voiceDrive * weights[i] * (0.65 + 0.35 * Math.sin(animTime * 15 + i * 1.7));
             h = Math.min(1, Math.max(0.16, ripple + dynamic));
           } else if (headMode === "talking") {
@@ -1467,7 +1801,7 @@
         syncBottomDock();
         if (autoHideMs) {
           subtitleHideTimer = setTimeout(() => {
-            if ((headMode === "idle" || (liveMode && headMode === "listening")) && !pendingTranscript) {
+            if (headMode !== "talking" && headMode !== "thinking" && !pendingTranscript) {
               subtitleEl.classList.remove("is-visible");
               syncBottomDock();
             }
@@ -3308,9 +3642,9 @@
           clearTimeout(rearmListenTimer);
           rearmListenTimer = setTimeout(() => {
             if (liveMode && headMode === "idle") {
-              startListeningTurn();
+              startListeningTurn(false);
             }
-          }, 280);
+          }, isMobileSpeechOnly() ? 480 : 280);
         } else if (finalText) {
           showSubtitle(finalText, false, 4600);
         }
@@ -3853,16 +4187,31 @@
       }
 
       async function startCamera() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          showSubtitle("Camera access is not available in this browser.", true, 4000);
+        if (!window.isSecureContext) {
+          camErrorText = "Camera requires HTTPS";
+          syncSetupPanel();
+          showSubtitle("Camera requires HTTPS.", true, 4200);
           return;
         }
+        if (!hasCamApi) {
+          camErrorText = "Unavailable in this browser";
+          syncSetupPanel();
+          showSubtitle("Camera access is not available in this browser.", true, 4200);
+          return;
+        }
+        if (camStarting || vision.active) return;
         try {
+          camStarting = true;
+          camErrorText = "";
           setCamStatus("Starting…", false);
+          syncSetupPanel();
+          showSubtitle("Allow camera access when prompted…", true, 3000);
           camStream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
             audio: false
           });
+          camStarting = false;
+          permCam = "granted";
           camVideo.srcObject = camStream;
           await camVideo.play().catch(() => {});
 
@@ -3896,19 +4245,35 @@
 
           showSubtitle(
             hasAiBackend()
-              ? "Watching you — wave a hand, tilt, lean in, nod, or stare."
-              : "Watching you — wave a hand, tilt, or nod and watch Bust play along.",
+              ? "Camera active — tilt, lean in, nod, or tap Mic to talk."
+              : "Camera active — tilt, lean in, or nod and watch Holly react.",
             true,
             3600
           );
         } catch (err) {
+          camStarting = false;
           stopCamera();
-          const denied = err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
-          showSubtitle(denied ? "Camera permission denied." : "Could not access camera.", true, 4200);
+          const name = (err && err.name) || "";
+          if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+            permCam = "denied";
+            camErrorText = "Blocked in browser — allow Camera in site settings";
+            showSubtitle("Camera blocked — allow camera access in browser settings, then tap Cam.", true, 5200);
+          } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+            camErrorText = "No camera found on this device";
+            showSubtitle("No camera found on this device.", true, 4200);
+          } else if (name === "NotReadableError" || name === "TrackStartError") {
+            camErrorText = "Camera is in use by another app";
+            showSubtitle("Camera is already in use by another app.", true, 4500);
+          } else {
+            camErrorText = "Could not start camera";
+            showSubtitle("Could not access camera — check browser permissions.", true, 4500);
+          }
+          syncSetupPanel();
         }
       }
 
       function stopCamera() {
+        camStarting = false;
         clearInterval(camLoopTimer);
         camLoopTimer = null;
         if (camStream) {
@@ -4222,31 +4587,6 @@
       let recognition = null;
       let ignoreNextEnd = false;
 
-      async function startMicMeter() {
-        if (micAnalyser || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-        try {
-          micStream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-            video: false
-          });
-          if (!liveMode) {
-            stopMicMeter();
-            return;
-          }
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!AudioCtx) return;
-          micAudioCtx = new AudioCtx();
-          const source = micAudioCtx.createMediaStreamSource(micStream);
-          micAnalyser = micAudioCtx.createAnalyser();
-          micAnalyser.fftSize = 256;
-          micAnalyser.smoothingTimeConstant = 0.72;
-          source.connect(micAnalyser);
-          micDataBuf = new Uint8Array(micAnalyser.fftSize);
-        } catch (_) {
-          // Gracefully degrade: SpeechRecognition & transcript pulse still drive the VU meter
-        }
-      }
-
       function stopMicMeter() {
         micAnalyser = null;
         micDataBuf = null;
@@ -4266,6 +4606,9 @@
       function pauseListeningTurn() {
         clearTimeout(silenceTimer);
         clearTimeout(rearmListenTimer);
+        clearTimeout(micStartGuardTimer);
+        micStarting = false;
+        micNeedsTap = false;
         if (recognition && isListening) {
           ignoreNextEnd = true;
           isListening = false;
@@ -4284,29 +4627,60 @@
         askGemini(msg);
       }
 
-      function startListeningTurn() {
+      function startListeningTurn(fromUserGesture) {
         if (!liveMode || !recognition) return;
         if (headMode === "thinking" || headMode === "talking") return;
         clearTimeout(silenceTimer);
         clearTimeout(rearmListenTimer);
+        clearTimeout(micStartGuardTimer);
         pendingTranscript = "";
         headMode = "listening";
-        syncLiveBar();
-        if (isListening) return;
-        try {
-          ignoreNextEnd = false;
-          recognition.start();
-        } catch (_) {
-          // If SpeechRecognition is still winding down, retry shortly
-          rearmListenTimer = setTimeout(() => {
-            if (liveMode && headMode === "listening" && !isListening) {
-              try {
-                ignoreNextEnd = false;
-                recognition.start();
-              } catch (_) {}
-            }
-          }, 220);
+        micNeedsTap = false;
+        if (isListening) {
+          micStarting = false;
+          syncLiveBar();
+          return;
         }
+
+        // Keep continuous=false on mobile (iOS Safari & Android Chrome) where continuous=true stalls
+        recognition.continuous = !isMobileSpeechOnly();
+        micStarting = true;
+        syncLiveBar();
+
+        const attemptStart = (allowRetry) => {
+          if (!liveMode || headMode !== "listening" || isListening) return;
+          try {
+            ignoreNextEnd = false;
+            recognition.start();
+          } catch (err) {
+            if (allowRetry) {
+              rearmListenTimer = setTimeout(() => attemptStart(false), 260);
+            } else {
+              micStarting = false;
+              micNeedsTap = true;
+              syncLiveBar();
+              showSubtitle("Tap Speak above or tap the head to talk.", true, 0);
+            }
+          }
+        };
+
+        attemptStart(true);
+
+        // Guard: if browser blocks programmatic mic re-arm after speech (e.g. iOS Safari), prompt a 1-tap resume
+        micStartGuardTimer = setTimeout(() => {
+          if (liveMode && headMode === "listening" && !isListening) {
+            micStarting = false;
+            micNeedsTap = true;
+            syncLiveBar();
+            showSubtitle(
+              fromUserGesture
+                ? "Waiting for microphone — allow mic permission, then tap Speak."
+                : "Tap Speak above or tap the head to talk.",
+              true,
+              0
+            );
+          }
+        }, fromUserGesture ? 4500 : 2200);
       }
 
       function interruptBust() {
@@ -4319,7 +4693,7 @@
         headMode = "idle";
         if (liveMode) {
           showSubtitle("", false, 0);
-          startListeningTurn();
+          startListeningTurn(true);
         } else {
           syncLiveBar();
           showSubtitle("", false, 0);
@@ -4328,14 +4702,21 @@
       }
 
       function startLiveMode() {
-        if (!SpeechRecognition) {
-          showSubtitle("Live voice requires Chrome, Safari, or Edge.", true, 4000);
+        if (!window.isSecureContext || !SpeechRecognition) {
+          micErrorText = !window.isSecureContext ? "Requires HTTPS" : (isIosNonSafari ? "Open in Safari on iPhone" : "Unsupported browser");
+          syncSetupPanel();
+          showSubtitle(getUnsupportedMicMessage(), true, 5200);
           return;
         }
         if (!hasAiBackend()) {
           openKeyModal();
-          showSubtitle("Add a Gemini API key to start a live conversation.", true, 4200);
+          showSubtitle("Add a Gemini API key in Setup to start talking.", true, 4200);
           return;
+        }
+        // Unlock both Web Audio (neural voice) & speechSynthesis inside the user's tap gesture
+        const audioCtx = ensureTtsAudio();
+        if (audioCtx && audioCtx.state === "suspended") {
+          try { audioCtx.resume(); } catch (_) {}
         }
         unlockSpeechSynthesis();
         if (activeFetchAbort) {
@@ -4343,17 +4724,23 @@
           activeFetchAbort = null;
         }
         stopSpeaking();
+        stopMicMeter();
         liveMode = true;
+        micErrorText = "";
+        micFailCount = 0;
+        micNeedsTap = false;
         pendingTranscript = "";
-        showSubtitle("", false, 0);
+        showSubtitle("Starting microphone — allow mic access if prompted…", true, 3200);
         syncLiveBar();
-        startMicMeter();
-        startListeningTurn();
+        // Let SpeechRecognition own the mic exclusively (avoids Android/iOS/Bluetooth getUserMedia conflict!)
+        startListeningTurn(true);
       }
 
       function stopLiveMode() {
-        if (!liveMode && !isListening) return;
+        if (!liveMode && !isListening && !micStarting) return;
         liveMode = false;
+        micStarting = false;
+        micNeedsTap = false;
         pendingTranscript = "";
         pauseListeningTurn();
         stopMicMeter();
@@ -4370,15 +4757,48 @@
       if (SpeechRecognition) {
         liveBtn.hidden = false;
         recognition = new SpeechRecognition();
-        recognition.lang = "en-GB";
+        recognition.lang = navigator.language || "en-GB";
         recognition.interimResults = true;
-        recognition.continuous = true;
+        recognition.continuous = !isMobileSpeechOnly();
+        recognition.maxAlternatives = 1;
 
-        recognition.onstart = () => {
+        const markMicConfirmed = () => {
+          clearTimeout(micStartGuardTimer);
           isListening = true;
+          micStarting = false;
+          micNeedsTap = false;
+          micFailCount = 0;
+          micErrorText = "";
+          permMic = "granted";
           if (liveMode && headMode !== "talking" && headMode !== "thinking") {
             headMode = "listening";
             syncLiveBar();
+            if (!pendingTranscript) {
+              showSubtitle("Listening — speak now.", true, 2400);
+            }
+          }
+        };
+
+        recognition.onstart = markMicConfirmed;
+        recognition.onaudiostart = markMicConfirmed;
+        recognition.onsoundstart = () => {
+          if (liveMode && headMode === "listening") {
+            speechActivityPulse = Math.max(speechActivityPulse, 0.55);
+          }
+        };
+        recognition.onspeechstart = () => {
+          if (liveMode && headMode === "listening") {
+            speechActivityPulse = 0.95;
+          }
+        };
+        recognition.onspeechend = () => {
+          if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
+            clearTimeout(silenceTimer);
+            silenceTimer = setTimeout(() => {
+              if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
+                commitLiveTranscript();
+              }
+            }, 520);
           }
         };
 
@@ -4411,15 +4831,54 @@
         };
 
         recognition.onerror = (e) => {
-          const code = e && e.error;
+          clearTimeout(micStartGuardTimer);
+          const code = (e && e.error) || "";
+          if (code === "no-speech" || code === "aborted") {
+            return;
+          }
           if (code === "not-allowed" || code === "service-not-allowed") {
+            permMic = "denied";
+            micErrorText = "Blocked in browser — allow Mic in site settings";
             stopLiveMode();
-            showSubtitle("Microphone permission denied.", true, 4200);
+            showSubtitle("Mic blocked — allow microphone access in browser settings, then tap Mic.", true, 5600);
+            return;
+          }
+          if (code === "audio-capture") {
+            micErrorText = "No microphone found or mic busy";
+            stopLiveMode();
+            showSubtitle("No microphone detected — check your mic input or close other audio apps.", true, 5200);
+            return;
+          }
+          if (code === "language-not-supported") {
+            recognition.lang = "en-US";
+            micFailCount++;
+            if (micFailCount > 2) {
+              micErrorText = "Speech recognition language unsupported";
+              stopLiveMode();
+              showSubtitle("Browser speech language not supported on this device.", true, 4800);
+            }
+            return;
+          }
+          if (code === "network") {
+            micFailCount++;
+            if (micFailCount >= 2) {
+              micErrorText = "Speech service unreachable — check connection";
+              stopLiveMode();
+              showSubtitle("Speech service unavailable — check your internet connection or try Chrome/Safari.", true, 5200);
+            }
+            return;
+          }
+          micFailCount++;
+          if (micFailCount >= 2) {
+            micErrorText = `Voice input error (${code || "unknown"})`;
+            stopLiveMode();
+            showSubtitle("Microphone could not start — open Setup to check audio permissions.", true, 4800);
           }
         };
 
         recognition.onend = () => {
           isListening = false;
+          micStarting = false;
           if (ignoreNextEnd) {
             ignoreNextEnd = false;
             return;
@@ -4432,16 +4891,15 @@
           if (headMode === "listening") {
             if (pendingTranscript.trim()) {
               commitLiveTranscript();
-            } else {
+            } else if (!micNeedsTap) {
               rearmListenTimer = setTimeout(() => {
                 if (liveMode && headMode === "listening" && !isListening) {
-                  startListeningTurn();
+                  startListeningTurn(false);
                 }
-              }, 180);
+              }, isMobileSpeechOnly() ? 320 : 200);
             }
           }
         };
-
       }
 
       if (SpeechRecognition || isMobileSpeechOnly()) {
@@ -4449,14 +4907,27 @@
       }
 
       liveBtn.addEventListener("click", () => {
-        if (liveMode) stopLiveMode();
-        else startLiveMode();
+        if (liveMode && micNeedsTap) {
+          startListeningTurn(true);
+        } else if (liveMode) {
+          stopLiveMode();
+        } else {
+          startLiveMode();
+        }
       });
 
-      // Clicking the live "You: …" subtitle sends immediately; clicking finished output returns to input on desktop
+      // Clicking the live "You: …" subtitle sends immediately; tapping a mic prompt resumes mic
       subtitleEl.addEventListener("click", () => {
         if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
           commitLiveTranscript();
+          return;
+        }
+        if (liveMode && micNeedsTap) {
+          startListeningTurn(true);
+          return;
+        }
+        if (!liveMode && isMobileSpeechOnly() && subtitleEl.classList.contains("is-status")) {
+          startLiveMode();
           return;
         }
         const sel = window.getSelection && window.getSelection().toString();
@@ -4466,11 +4937,13 @@
         }
       });
 
-      // ── Controls, Key Modal & Portrait Switching ───────────────────────────
+      // ── Controls, Setup Modal & Portrait Switching ─────────────────────────
       function openKeyModal() {
         keyInput.value = getApiKey();
+        syncKeyIndicator();
+        syncSetupPanel();
+        probeMediaPermissions();
         keyModal.classList.add("is-open");
-        keyInput.focus();
       }
 
       function closeKeyModal() {
@@ -4483,12 +4956,45 @@
         else openKeyModal();
       });
 
+      setupMicBtn.addEventListener("click", () => {
+        if (liveMode && micNeedsTap) {
+          startListeningTurn(true);
+        } else if (liveMode) {
+          stopLiveMode();
+        } else {
+          startLiveMode();
+        }
+      });
+
+      setupCamBtn.addEventListener("click", () => {
+        if (vision.active) {
+          stopCamera();
+          showSubtitle("Camera off.", true, 2000);
+        } else {
+          startCamera();
+        }
+      });
+
+      setupSoundBtn.addEventListener("click", () => {
+        voiceEnabled = !voiceEnabled;
+        if (!voiceEnabled) {
+          stopSpeaking();
+        } else {
+          unlockSpeechSynthesis();
+          const audioCtx = ensureTtsAudio();
+          if (audioCtx && audioCtx.state === "suspended") {
+            try { audioCtx.resume(); } catch (_) {}
+          }
+        }
+        syncVoiceIndicator();
+      });
+
       keyClose.addEventListener("click", closeKeyModal);
       keySave.addEventListener("click", () => {
         setApiKey(keyInput.value);
         closeKeyModal();
         if (getApiKey()) {
-          showSubtitle("Gemini key saved — say hello.", true, 2600);
+          showSubtitle("Gemini key saved — tap Mic to talk.", true, 2600);
           if (!isMobileSpeechOnly()) talkInput.focus();
         }
       });
@@ -4523,7 +5029,7 @@
       demoBtn.addEventListener("click", () => {
         closeKeyModal();
         unlockSpeechSynthesis();
-        speakReply("Alright, dude. Just floating here in shifting ink with an IQ of six thousand and not a lot on. Tap Live whenever you fancy a chat.");
+        speakReply("Alright, dude. Just floating here in shifting ink with an IQ of six thousand and not a lot on. Tap Mic above whenever you fancy a chat.");
       });
 
       document.addEventListener("click", (e) => {
@@ -4653,6 +5159,8 @@
               interruptBust();
             } else if (liveMode && headMode === "listening" && pendingTranscript.trim()) {
               commitLiveTranscript();
+            } else if (liveMode && micNeedsTap) {
+              startListeningTurn(true);
             } else if (headMode === "idle") {
               const tapPool = ["curious", "amused", "warm_smile", "skeptical", "playful_wink", "intrigued"]
                 .filter((k) => k !== lastTapReaction);
@@ -4816,8 +5324,18 @@
       syncVoiceIndicator();
       syncVoicePicker();
       syncLiveBar();
+      probeMediaPermissions();
       updateHud();
       rebuildGrid();
+      if (isMobileSpeechOnly() && !liveMode) {
+        showSubtitle(
+          hasSpeechApi
+            ? "Tap Mic above to talk · Cam for video · Setup for audio"
+            : getUnsupportedMicMessage(),
+          true,
+          8500
+        );
+      }
       if (!reducedMotion) {
         setInterval(animTick, 50);
       }
