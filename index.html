@@ -1464,9 +1464,11 @@
       let micStarting = false;
       let micNeedsTap = false;
       let micErrorText = "";
+      let micErrorDetail = "";
       let isRecordingUtterance = false;
       let camStarting = false;
       let camErrorText = "";
+      let camErrorDetail = "";
       let permMic = "unknown";
       let permCam = "unknown";
 
@@ -1522,10 +1524,8 @@
           micText = micErrorText;
           micClass = "setup-row-status is-err";
           micDotCls = "dot";
-        } else if (permMic === "denied") {
-          micText = "Blocked in browser — allow Mic in site settings";
-          micClass = "setup-row-status is-err";
-          micDotCls = "dot";
+        } else if (permMic === "granted") {
+          micText = "Ready — tap Enable to start talking";
         }
 
         setupMicDot.className = micDotCls;
@@ -1567,10 +1567,8 @@
           camText = camErrorText;
           camClass = "setup-row-status is-err";
           camDotCls = "dot";
-        } else if (permCam === "denied") {
-          camText = "Blocked in browser — allow Camera in site settings";
-          camClass = "setup-row-status is-err";
-          camDotCls = "dot";
+        } else if (permCam === "granted") {
+          camText = "Ready — tap Enable to start camera";
         }
 
         setupCamDot.className = camDotCls;
@@ -1587,10 +1585,10 @@
         setupSoundBtn.textContent = voiceEnabled ? "Mute" : "Unmute";
         setupSoundBtn.classList.toggle("is-on", voiceEnabled);
 
-        // Contextual guidance note
-        const isBlocked = permMic === "denied" || permCam === "denied" || /blocked|denied/i.test(micErrorText) || /blocked|denied/i.test(camErrorText);
-        if (isBlocked) {
-          setupHelp.textContent = "Permission blocked: tap the lock / site-settings icon in your browser address bar, set Microphone & Camera to Allow, then reload or tap Enable.";
+        // Contextual guidance note (only show block warning after an actual failed request)
+        const activeDetail = micErrorDetail || camErrorDetail;
+        if (activeDetail) {
+          setupHelp.textContent = activeDetail;
           setupHelp.classList.add("is-warn");
         } else if (!hasMicApi) {
           setupHelp.textContent = getUnsupportedMicMessage();
@@ -1609,10 +1607,16 @@
             const apply = () => {
               if (name === "microphone") {
                 permMic = st.state;
-                if (st.state === "granted") micErrorText = "";
+                if (st.state === "granted") {
+                  micErrorText = "";
+                  micErrorDetail = "";
+                }
               } else {
                 permCam = st.state;
-                if (st.state === "granted") camErrorText = "";
+                if (st.state === "granted") {
+                  camErrorText = "";
+                  camErrorDetail = "";
+                }
               }
               syncSetupPanel();
             };
@@ -4210,15 +4214,17 @@
         }
         if (camStarting || vision.active) return;
         try {
-          camStarting = true;
-          camErrorText = "";
-          setCamStatus("Starting…", false);
-          syncSetupPanel();
-          showSubtitle("Allow camera access when prompted…", true, 3000);
-          camStream = await navigator.mediaDevices.getUserMedia({
+          const camPromise = navigator.mediaDevices.getUserMedia({
             video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
             audio: false
           });
+          camStarting = true;
+          camErrorText = "";
+          camErrorDetail = "";
+          setCamStatus("Starting…", false);
+          syncSetupPanel();
+          showSubtitle("Allow camera access when prompted…", true, 3000);
+          camStream = await camPromise;
           camStarting = false;
           permCam = "granted";
           camVideo.srcObject = camStream;
@@ -4262,20 +4268,36 @@
         } catch (err) {
           camStarting = false;
           stopCamera();
-          const name = (err && err.name) || "";
+          const name = (err && err.name) || "Error";
+          const msg = ((err && err.message) || "").trim();
+          const inFrame = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
           if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-            permCam = "denied";
-            camErrorText = "Blocked in browser — allow Camera in site settings";
-            showSubtitle("Camera blocked — allow camera access in browser settings, then tap Cam.", true, 5200);
+            if (inFrame) {
+              camErrorText = "Blocked in embedded view";
+              camErrorDetail = "Embedded views block camera access. Open this page directly in Safari or Chrome.";
+            } else if (/system|os|platform/i.test(msg)) {
+              camErrorText = "Blocked by device OS privacy settings";
+              camErrorDetail = `Your device OS is blocking camera access for this browser (${name}: ${msg}). Enable Camera for your browser in System Settings / Privacy.`;
+            } else if (/dismiss/i.test(msg)) {
+              camErrorText = "Permission prompt dismissed — tap Enable";
+              camErrorDetail = "Camera prompt was dismissed before allowing. Tap Enable to try again.";
+            } else {
+              camErrorText = "Camera permission blocked";
+              camErrorDetail = `Browser reported ${name}${msg ? `: ${msg}` : ""}. Check both site permissions and OS Privacy → Camera settings, then reload.`;
+            }
+            showSubtitle(camErrorText + ".", true, 5200);
           } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
             camErrorText = "No camera found on this device";
+            camErrorDetail = "No camera device was detected by the browser.";
             showSubtitle("No camera found on this device.", true, 4200);
           } else if (name === "NotReadableError" || name === "TrackStartError") {
             camErrorText = "Camera is in use by another app";
+            camErrorDetail = "Another app or browser tab is currently holding the camera.";
             showSubtitle("Camera is already in use by another app.", true, 4500);
           } else {
-            camErrorText = "Could not start camera";
-            showSubtitle("Could not access camera — check browser permissions.", true, 4500);
+            camErrorText = `Could not start camera (${name})`;
+            camErrorDetail = `Camera error (${name}${msg ? `: ${msg}` : ""}).`;
+            showSubtitle(camErrorText + ".", true, 4500);
           }
           syncSetupPanel();
         }
@@ -4882,9 +4904,10 @@
       }
 
       async function startLiveMode() {
-        if (micStarting) return;
+        if (micStarting || liveMode) return;
         if (!window.isSecureContext || !hasMicApi) {
           micErrorText = !window.isSecureContext ? "Requires HTTPS" : "Unavailable in this browser";
+          micErrorDetail = getUnsupportedMicMessage();
           syncSetupPanel();
           showSubtitle(getUnsupportedMicMessage(), true, 5200);
           return;
@@ -4895,7 +4918,15 @@
           return;
         }
 
-        // Unlock Web Audio playback synchronously inside user tap so Holly's replies play on mobile
+        // Initiate getUserMedia synchronously FIRST inside the user tap so Safari/iOS/WebKit never drops user activation
+        let micPromise;
+        try {
+          micPromise = navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (syncErr) {
+          micPromise = Promise.reject(syncErr);
+        }
+
+        // Unlock Web Audio playback in the same synchronous tap tick so Holly's replies play on mobile
         const audioCtx = ensureTtsAudio();
         if (audioCtx && audioCtx.state === "suspended") {
           try { audioCtx.resume(); } catch (_) {}
@@ -4908,20 +4939,14 @@
 
         micStarting = true;
         micErrorText = "";
+        micErrorDetail = "";
         syncLiveBar();
         showSubtitle("Allow microphone access when prompted…", true, 3200);
 
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true
-            },
-            video: false
-          });
+          const stream = await micPromise;
 
-          // If user cancelled while permission prompt was open
+          // If user explicitly stopped while permission prompt was open
           if (!micStarting) {
             stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
             return;
@@ -4964,20 +4989,36 @@
         } catch (err) {
           micStarting = false;
           stopMicMeter();
-          const name = (err && err.name) || "";
+          const name = (err && err.name) || "Error";
+          const msg = ((err && err.message) || "").trim();
+          const inFrame = (() => { try { return window.self !== window.top; } catch (_) { return true; } })();
           if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-            permMic = "denied";
-            micErrorText = "Blocked in browser — allow Mic in site settings";
-            showSubtitle("Mic blocked — allow microphone access in browser settings, then tap Mic.", true, 5600);
+            if (inFrame) {
+              micErrorText = "Blocked in embedded view";
+              micErrorDetail = "Embedded views block microphone access. Open this page directly in Safari or Chrome.";
+            } else if (/system|os|platform/i.test(msg)) {
+              micErrorText = "Blocked by device OS privacy settings";
+              micErrorDetail = `Your device OS is blocking microphone access for this browser (${name}: ${msg}). Enable Microphone for your browser in System Settings / Privacy.`;
+            } else if (/dismiss/i.test(msg)) {
+              micErrorText = "Permission prompt dismissed — tap Enable";
+              micErrorDetail = "Microphone prompt was dismissed before allowing. Tap Enable to try again.";
+            } else {
+              micErrorText = "Microphone permission blocked";
+              micErrorDetail = `Browser reported ${name}${msg ? `: ${msg}` : ""}. Check both site permissions and OS Privacy → Microphone settings, then reload.`;
+            }
+            showSubtitle(micErrorText + ".", true, 5600);
           } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
             micErrorText = "No microphone found on this device";
+            micErrorDetail = "No microphone input device was detected by the browser.";
             showSubtitle("No microphone detected on this device.", true, 4600);
           } else if (name === "NotReadableError" || name === "TrackStartError") {
             micErrorText = "Microphone is in use by another app";
+            micErrorDetail = `Another app or tab is holding the microphone (${name}${msg ? `: ${msg}` : ""}).`;
             showSubtitle("Microphone is in use by another app.", true, 4800);
           } else {
-            micErrorText = "Could not open microphone";
-            showSubtitle("Could not access microphone — check browser permissions.", true, 4800);
+            micErrorText = `Could not open microphone (${name})`;
+            micErrorDetail = `Microphone error (${name}${msg ? `: ${msg}` : ""}).`;
+            showSubtitle(micErrorText + ".", true, 4800);
           }
           syncLiveBar();
         }
@@ -5006,7 +5047,8 @@
       }
 
       liveBtn.addEventListener("click", () => {
-        if (liveMode || micStarting) {
+        if (micStarting) return;
+        if (liveMode) {
           stopLiveMode();
         } else {
           startLiveMode();
@@ -5050,7 +5092,8 @@
       });
 
       setupMicBtn.addEventListener("click", () => {
-        if (liveMode || micStarting) {
+        if (micStarting) return;
+        if (liveMode) {
           stopLiveMode();
         } else {
           startLiveMode();
